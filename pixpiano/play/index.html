@@ -1,0 +1,14 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<script src="https://www.youtube.com/game_api/v1"></script>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+<title>Pix Piano</title>
+<style>html,body{margin:0;width:100%;height:100%;overflow:hidden;background:#000;touch-action:none}#game{position:absolute;left:0;top:0;border:0;display:block;transform-origin:0 0;background:#000}</style>
+</head>
+<body>
+<iframe id="game" title="Pix Piano"></iframe>
+<script>"use strict";const MIN_ASPECT=1.6,MIN_H=360,frame=document.getElementById("game"),sdk=window.ytgame&&ytgame.game&&ytgame.system?ytgame:null;function layout(){const e=window.innerWidth,n=window.innerHeight;if(!e||!n)return;const t=e,a=e/n<1.6?e/1.6:n,i=Math.min(1,a/360);frame.style.width=t/i+"px",frame.style.height=a/i+"px",frame.style.transform=`translate(${(e-t)/2}px, ${(n-a)/2}px) scale(${i})`}window.addEventListener("resize",layout),layout();let loadOk=!1,pendingSave=null,saveTimer=0;function flushSave(){if(clearTimeout(saveTimer),saveTimer=0,!sdk||!loadOk||pendingSave===null)return;const e=pendingSave;pendingSave=null,sdk.game.saveData(e).catch(()=>{})}window.__ytSave=e=>{pendingSave=String(e),saveTimer||(saveTimer=setTimeout(flushSave,2e3))};let readySent=!1;window.__ytGameReady=()=>{if(!readySent&&(readySent=!0,sdk))try{sdk.game.gameReady()}catch{}};const game=()=>frame.contentWindow;function tellGame(e,n){try{const t=game();t&&t[e]&&t[e](n)}catch{}}async function boot(){if(sdk)try{sdk.game.firstFrameReady()}catch{}let e="en",n="",t=!0;if(sdk){try{e=await sdk.system.getLanguage()||"en"}catch{}try{n=await sdk.game.loadData()||"",loadOk=!0}catch{}try{t=sdk.system.isAudioEnabled()!==!1}catch{}sdk.system.onPause(()=>{flushSave(),tellGame("__pianoSetPaused",!0)}),sdk.system.onResume(()=>tellGame("__pianoSetPaused",!1)),sdk.system.onAudioEnabledChange(a=>{window.__ytAudioOn=!!a,tellGame("__pianoSetAudio",!!a)})}window.__ytLang=e,window.__ytSaved=n,window.__ytAudioOn=t,frame.src="game.html"}boot();</script>
+</body>
+</html>
