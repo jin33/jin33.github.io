@@ -1,0 +1,61 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Holy App Games</title>
+<meta name="theme-color" content="#0f0f0f">
+<link rel="icon" href="/assets/favicon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="/assets/apple-touch-icon.png">
+<style>
+  :root { color-scheme: dark; --bg: #0f0f0f; --text: #f1f1f1; --tile: #272727; }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; background: var(--bg); color: var(--text); }
+  body {
+    font: 500 15px/1.35 Roboto, "Helvetica Neue", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+    -webkit-font-smoothing: antialiased; -webkit-tap-highlight-color: transparent;
+    padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
+  }
+  header { max-width: 1120px; margin: 0 auto; padding: 18px 16px 10px; }
+  h1 { margin: 0; font-size: 22px; font-weight: 700; letter-spacing: -0.01em; }
+  main { max-width: 1120px; margin: 0 auto; padding: 8px 16px 32px; }
+  .grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 20px 12px; }
+  @media (min-width: 600px) { .grid { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 24px 16px; } }
+  @media (min-width: 900px) { .grid { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
+  .tile { display: block; color: inherit; text-decoration: none; outline: none; }
+  .art {
+    display: block; aspect-ratio: 2 / 3; border-radius: 14px; overflow: hidden; background: var(--tile);
+    box-shadow: 0 1px 0 rgba(255, 255, 255, .06) inset;
+    transition: transform .18s cubic-bezier(.2, .8, .2, 1), box-shadow .18s;
+  }
+  .art img { display: block; width: 100%; height: 100%; object-fit: cover; }
+  .name { display: block; margin-top: 9px; font-size: 15px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .tile:active .art, .tile.pressed .art { transform: scale(.96); }
+  .tile:focus-visible .art { box-shadow: 0 0 0 3px #f1f1f1; }
+  @media (hover: hover) { .tile:hover .art { transform: translateY(-3px); box-shadow: 0 10px 24px rgba(0, 0, 0, .5); } }
+  @media (prefers-reduced-motion: reduce) { .art { transition: none; } }
+</style>
+</head>
+<body>
+<header><h1>Holy App Games</h1></header>
+<main>
+  <nav class="grid">
+    <a class="tile" href="../sixkings/"><span class="art"><img src="img/six-kings.jpg" alt="" width="600" height="900"></span><span class="name">Tower of Six Kings</span></a>
+    <a class="tile" href="../pixpiano/play/"><span class="art"><img src="img/pix-piano.jpg" alt="" width="600" height="900"></span><span class="name">Pix Piano</span></a>
+    <a class="tile" href="../pixpad/play/"><span class="art"><img src="img/pix-pad.jpg" alt="" width="600" height="900"></span><span class="name">Pix Pad</span></a>
+    <a class="tile" href="../tanzaku/"><span class="art"><img src="img/strip-puzzle.jpg" alt="" width="600" height="900"></span><span class="name">Strip Puzzle</span></a>
+  </nav>
+</main>
+<script>
+  // タッチしたタイルを押し込んだ見た目にする（iOS の Safari は :active だけでは押した感じが出にくいため）
+  document.querySelectorAll('.tile').forEach(tile => {
+    const release = () => tile.classList.remove('pressed');
+    tile.addEventListener('touchstart', () => tile.classList.add('pressed'), { passive: true });
+    tile.addEventListener('touchend', release);
+    tile.addEventListener('touchcancel', release);
+  });
+  // ゲームからブラウザの「戻る」で帰ってきたとき、押し込んだままにならないようにする
+  window.addEventListener('pageshow', () => document.querySelectorAll('.tile.pressed').forEach(t => t.classList.remove('pressed')));
+</script>
+</body>
+</html>
