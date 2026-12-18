@@ -1,0 +1,1037 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<title>Strip Puzzle</title>
+<script src="https://www.youtube.com/game_api/v1"></script>
+<style>
+  :root {
+    --ink: #4a3426;
+    --sub: #9a8371;
+    --panel: #ffffff;
+    --accent: #f2994a;
+    --accent2: #ffc65c;
+    --star: #ffb21e;
+    --mat: #f4e7d4;
+    --bgflat: #f6f2ec;
+  }
+  * { box-sizing: border-box; }
+  html, body {
+    margin: 0; height: 100%; color: var(--ink);
+    font-family: -apple-system, "Hiragino Maru Gothic ProN", "Hiragino Sans", "Noto Sans JP", "Segoe UI", Roboto, sans-serif;
+    -webkit-user-select: none; user-select: none;
+    -webkit-touch-callout: none; -webkit-tap-highlight-color: transparent;
+    overscroll-behavior: none; touch-action: none;
+  }
+  /* 背景は2種類から選べる（html の data-theme）。明るい方は白い美術館の壁、暗い方は黒い展示室 */
+  html { background: #f6f2ec; }
+  body {
+    display: flex; flex-direction: column; align-items: center; position: relative;
+    padding: calc(env(safe-area-inset-top) + 10px) 12px calc(env(safe-area-inset-bottom) + 10px);
+    overflow: hidden;
+    background:
+      radial-gradient(ellipse 90% 55% at 50% 0%, #ffffff 0, rgba(255,255,255,0) 70%),
+      linear-gradient(180deg, #faf7f2 0%, #f1ebe3 100%);
+  }
+  body > * { position: relative; z-index: 1; }
+  button {
+    font: inherit; font-weight: 600; color: var(--ink); background: var(--panel);
+    border: none; border-radius: 999px; padding: 8px 16px; cursor: pointer;
+    box-shadow: 0 2px 8px rgba(150,90,30,0.15);
+  }
+  button:active { transform: scale(0.95); }
+  button.primary { background: linear-gradient(180deg, #ffb860, var(--accent)); color: #fff; font-weight: 800;
+    box-shadow: 0 6px 16px rgba(242,153,74,0.45); text-shadow: 0 1px 0 rgba(160,80,10,0.35); }
+  button.big { font-size: 22px; padding: 14px 44px; }
+  section { display: none; width: 100%; min-height: 0; }
+  section.on { display: flex; }
+
+  /* ---- 読み込み画面 ---- */
+  #loading { position: fixed; inset: 0; z-index: 50; background: var(--bgflat); display: flex; align-items: center; justify-content: center; gap: 4px; }
+  #loading i { width: 10px; height: 48px; background: var(--accent); border-radius: 3px; animation: loadingStrip 0.9s ease-in-out infinite; }
+  #loading i:nth-child(2) { animation-delay: 0.1s; } #loading i:nth-child(3) { animation-delay: 0.2s; }
+  #loading i:nth-child(4) { animation-delay: 0.3s; } #loading i:nth-child(5) { animation-delay: 0.4s; }
+  @keyframes loadingStrip { 0%, 100% { transform: translateY(-8px); opacity: 0.5; } 50% { transform: translateY(8px); opacity: 1; } }
+
+  /* ---- ホーム ---- */
+  #home { flex: 1; flex-direction: column; align-items: center; justify-content: center; gap: 18px; text-align: center; }
+  #home h1 { margin: 0; font-size: 34px; letter-spacing: 0.12em; color: #5a3a22; }
+  #home .hero { width: min(64vw, 240px); height: min(34vh, 260px); border-radius: 6px; background-size: cover; background-position: center;
+    box-shadow: 0 16px 34px rgba(80,50,20,0.28);
+    animation: heroFloat 3s ease-in-out infinite; }
+  @keyframes heroFloat { 0%, 100% { transform: translateY(-4px) rotate(-1deg); } 50% { transform: translateY(4px) rotate(1deg); } }
+  #home .total { color: var(--star); font-size: 16px; font-weight: 800; text-shadow: 0 1px 0 #fff; }
+  #home .col { display: flex; flex-direction: column; gap: 14px; align-items: center; }
+
+  /* ---- ステージ一覧 ---- */
+  #map { flex: 1; flex-direction: column; gap: 10px; max-width: 980px; }
+  #map .head { display: flex; align-items: center; gap: 8px; }
+  /* 難易度のタブ: それぞれに★の数と、★のたまり具合のバー */
+  #map .tabs { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; width: 100%; max-width: 520px; margin: 0 auto; }
+  #map .tabs button { border-radius: 14px; padding: 7px 8px 8px; display: flex; flex-direction: column; align-items: stretch; gap: 3px; text-align: center; }
+  #map .tabs .lv { font-size: 15px; font-weight: 900; letter-spacing: 0.04em; }
+  #map .tabs .st { font-size: 13px; font-weight: 800; color: var(--star); white-space: nowrap; }
+  #map .tabs .st small { font-size: 11px; color: var(--sub); font-weight: 700; }
+  #map .tabs .bar2 { height: 5px; border-radius: 3px; background: #f3e4d0; overflow: hidden; }
+  #map .tabs .bar2 i { display: block; height: 100%; border-radius: 3px; background: linear-gradient(90deg, #ffd36a, var(--star)); }
+  #map .tabs button.on { background: linear-gradient(180deg, #ffb860, var(--accent)); color: #fff; box-shadow: 0 6px 16px rgba(242,153,74,0.4); }
+  #map .tabs button.on .st, #map .tabs button.on .st small { color: #fff; }
+  #map .tabs button.on .bar2 { background: rgba(255,255,255,0.35); }
+  #map .tabs button.on .bar2 i { background: #fff; }
+  #map .tabs button.locked { background: #f1e6d8; color: #b9a58f; box-shadow: none; }
+  #map .tabs button.locked .st { color: #b9a58f; display: flex; align-items: center; justify-content: center; gap: 4px; }
+  #map .tabs button.locked svg { width: 11px; height: 12px; fill: currentColor; }
+  #map .tabs button.opening { animation: unlock 0.8s cubic-bezier(.2,1.6,.4,1) both; }
+  #map .msg { text-align: center; color: var(--accent); font-size: 14px; font-weight: 700; margin: 0; }
+  #map .msg:empty { display: none; }
+  #grid { flex: 1; min-height: 0; overflow-y: auto; touch-action: pan-y; display: grid; align-content: start;
+    grid-template-columns: repeat(3, 1fr); gap: 0 12px; padding: 6px 8px 100px; width: 100%; max-width: 560px; align-self: center; }
+  /* 横3列。1枚ずつ、番号と★（★★☆）と絵を角丸の長方形でひとまとめにする。
+     下の段の枠が上の段の絵の下3分の1ほどにかぶさる（絵の高さ≒枠の幅×1.33、その3分の1＋下の余白ぶん上へ詰める） */
+  .card { position: relative; display: flex; flex-direction: column; gap: 6px; padding: 7px 7px 8px; border-radius: 14px;
+    background: #fffdf8; box-shadow: 0 -3px 10px rgba(150,90,30,0.22), 0 3px 10px rgba(150,90,30,0.18); min-width: 0;
+    margin-bottom: calc(-44% - 2px); }
+  .card .top { display: flex; align-items: center; justify-content: space-between; gap: 4px; height: 20px; padding: 0 2px; white-space: nowrap; }
+  .card .no { font-size: 14px; font-weight: 900; color: #b58a5c; }
+  .card .stars { font-size: 16px; line-height: 1; letter-spacing: 1px; }
+  .card .stars b { color: var(--star); font-weight: 400; text-shadow: 0 0 1px #c97a00; }
+  .card .stars s { text-decoration: none; color: #dccab4; }
+  .card .badge { font-size: 11px; font-weight: 900; color: #fff; background: var(--accent); padding: 2px 7px; border-radius: 999px; }
+  .card .top svg { width: 12px; height: 13px; fill: #c7b39c; }
+  .card .pic { position: relative; width: 100%; padding-top: 133%; border-radius: 8px; overflow: hidden; background: var(--mat); }
+  .card .pic i { position: absolute; inset: 0; background-size: cover; background-position: center; }
+  .card.next { box-shadow: 0 0 0 3px var(--accent), 0 4px 14px rgba(242,153,74,0.5); animation: nextGlow 1.4s ease-in-out infinite; }
+  @keyframes nextGlow { 50% { box-shadow: 0 0 0 3px var(--accent), 0 4px 24px rgba(242,153,74,0.85); } }
+  .card.locked { cursor: default; background: #f3e9dc; box-shadow: none; }
+  .card.locked .no { color: #c0ad97; }
+  .card.locked .pic { background: #efe4d6; }
+  .card.locked .pic i { filter: grayscale(1) blur(3px); opacity: 0.2; }
+  .card.unlocking { animation: unlock 0.8s cubic-bezier(.2,1.6,.4,1) both, nextGlow 1.4s ease-in-out 0.8s infinite; }
+  @keyframes unlock { 0% { transform: scale(0.6) rotate(-6deg); opacity: 0; } 100% { transform: none; opacity: 1; } }
+
+  /* ---- 遊ぶ画面 ---- */
+  #play { flex: 1; flex-direction: column; align-items: center; gap: 8px; position: relative; }
+  .bar { width: 100%; max-width: 640px; display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+  .bar .info { text-align: center; line-height: 1.35; min-width: 0; }
+  .bar .info b { font-size: 16px; }
+  .bar .info span { display: block; font-size: 13px; color: var(--sub); font-weight: 600; }
+  .prog { width: 100%; max-width: 640px; height: 8px; border-radius: 4px; background: rgba(240,210,175,0.7); overflow: hidden; }
+  .prog i { display: block; height: 100%; width: 0; border-radius: 4px;
+    background: linear-gradient(90deg, #ffb860, var(--accent2), #fff0a8); transition: width 0.45s cubic-bezier(.2,1.4,.4,1); }
+  .prog.bump i { animation: bump 0.4s; }
+  @keyframes bump { 50% { filter: brightness(1.25); } }
+  #stage { flex: 1; width: 100%; min-height: 0; display: flex; align-items: center; justify-content: center; position: relative; }
+  /* 盤面は枠なし。影だけで浮かせる */
+  #board { position: relative; touch-action: none; background: var(--mat);
+    box-shadow: 0 18px 40px rgba(80,50,20,0.25); }
+  .strip {
+    position: absolute; top: 0; height: 100%; background-repeat: no-repeat; transform-origin: 0 0;
+    transition: transform 0.22s cubic-bezier(.2,.8,.2,1), box-shadow 0.2s, filter 0.2s;
+    will-change: transform; cursor: grab; box-shadow: 0 2px 5px rgba(120,70,20,0.25);
+  }
+  .strip.lifted { transition: box-shadow 0.2s, filter 0.2s; z-index: 5; cursor: grabbing;
+    box-shadow: 0 14px 26px rgba(120,70,20,0.4); filter: brightness(1.08); }
+  #board.instant .strip { transition: none; }
+  .strip.done { transition: transform 0.7s cubic-bezier(.2,.8,.2,1), box-shadow 0.6s; box-shadow: none; }
+  .strip.glow { animation: glow 0.6s ease-out; }
+  @keyframes glow { 0% { filter: brightness(1.5) saturate(1.3); } 100% { filter: none; } }
+  .seam { position: absolute; top: -4%; height: 108%; width: 4px; margin-left: -2px; z-index: 6; pointer-events: none; border-radius: 2px;
+    background: linear-gradient(rgba(255,255,255,0), #fff6d8 20%, #fff 50%, #fff6d8 80%, rgba(255,255,255,0));
+    box-shadow: 0 0 12px 4px rgba(255,200,100,0.85); animation: seam 0.6s ease-out forwards; }
+  @keyframes seam { 0% { opacity: 1; transform: scaleY(0.2); } 40% { opacity: 1; transform: scaleY(1); } 100% { opacity: 0; transform: scaleY(1); } }
+  .spark { position: absolute; width: 6px; height: 6px; margin: -3px; border-radius: 50%; background: #fff3c4; z-index: 7; pointer-events: none;
+    box-shadow: 0 0 6px 2px rgba(255,190,70,0.9); animation: spark 0.7s ease-out forwards; }
+  @keyframes spark { to { transform: translate(var(--dx), var(--dy)) scale(0.2); opacity: 0; } }
+  #peek { position: absolute; inset: 0; background-size: 100% 100%; opacity: 0; pointer-events: none; transition: opacity 0.2s; z-index: 10; }
+  #peek.on { opacity: 1; }
+  #shine { position: absolute; inset: 0; pointer-events: none; z-index: 11; opacity: 0;
+    background: linear-gradient(105deg, rgba(255,255,255,0) 35%, rgba(255,250,235,0.6) 50%, rgba(255,255,255,0) 65%);
+    background-size: 300% 100%; background-position: 100% 0; }
+  #shine.run { animation: shine 1.2s ease-out 0.5s forwards; }
+  @keyframes shine { 0% { opacity: 1; background-position: 100% 0; } 100% { opacity: 1; background-position: -50% 0; } }
+  #pop { position: absolute; left: 50%; top: 42%; z-index: 12; pointer-events: none; white-space: nowrap;
+    font-size: 30px; font-weight: 900; color: #fff; letter-spacing: 0.04em;
+    text-shadow: 0 2px 0 #e0761c, 0 0 3px #e0761c, 0 0 18px rgba(255,170,60,0.9); opacity: 0; transform: translate(-50%, -50%); }
+  #pop.run { animation: pop 0.9s cubic-bezier(.2,1.5,.4,1) forwards; }
+  #pop.big { font-size: 40px; }
+  @keyframes pop { 0% { opacity: 0; transform: translate(-50%, -30%) scale(0.4); } 25% { opacity: 1; transform: translate(-50%, -50%) scale(1.1); }
+    70% { opacity: 1; transform: translate(-50%, -60%) scale(1); } 100% { opacity: 0; transform: translate(-50%, -80%) scale(1); } }
+  #hint { position: absolute; left: 50%; bottom: 6%; transform: translateX(-50%); z-index: 12; pointer-events: none;
+    background: #fff; border-radius: 999px; padding: 8px 16px; font-size: 14px; font-weight: 700;
+    box-shadow: 0 4px 14px rgba(150,90,30,0.25); white-space: nowrap; display: none; }
+  #hint.on { display: block; animation: hint 1.6s ease-in-out infinite; }
+  @keyframes hint { 0%, 100% { transform: translateX(-56%); } 50% { transform: translateX(-44%); } }
+  .tools { display: flex; gap: 8px; }
+
+  /* ---- 完成カード ---- */
+  #clear { position: fixed; inset: 0; display: none; align-items: flex-end; justify-content: center;
+    padding: 0 12px calc(env(safe-area-inset-bottom) + 14px); pointer-events: none; z-index: 20; }
+  #clear .card2 { pointer-events: auto; background: rgba(255,253,248,0.96); border-radius: 18px; padding: 12px 18px 14px;
+    box-shadow: 0 12px 34px rgba(150,90,30,0.3); text-align: center; max-width: 400px; width: 100%; max-height: 88vh; overflow-y: auto;
+    transform: translateY(30px); opacity: 0; transition: transform 0.5s cubic-bezier(.2,.8,.2,1) 1.3s, opacity 0.5s 1.3s; }
+  #clear.on .card2 { transform: none; opacity: 1; }
+  #clear .bigstars { font-size: 42px; line-height: 1.1; letter-spacing: 4px; height: 48px; }
+  #clear .bigstars span { display: inline-block; color: #ecdcc6; }
+  #clear .bigstars.triple { animation: tripleShake 0.9s ease-out 0.6s both; }
+  #clear .bigstars.triple span.got { text-shadow: 0 0 18px rgba(255,190,50,0.95), 0 0 34px rgba(255,140,40,0.6); }
+  @keyframes tripleShake { 0% { transform: scale(1); } 12% { transform: scale(1.35) rotate(-3deg); } 30% { transform: scale(1.1) rotate(2deg); } 100% { transform: none; } }
+  #clear .bigstars span.got { color: var(--star); text-shadow: 0 0 14px rgba(255,190,50,0.7); animation: starIn 0.5s cubic-bezier(.2,1.8,.4,1) both; }
+  @keyframes starIn { 0% { transform: scale(0) rotate(-90deg); } 100% { transform: none; } }
+  #clear .work { margin: 4px 0 0; font-size: 17px; font-weight: 800; line-height: 1.35; }
+  #clear .work small { display: block; color: var(--sub); font-size: 12px; font-weight: 600; }
+  #clear .factBtn { margin-top: 8px; padding: 5px 14px; font-size: 13px; background: #fff3e2; box-shadow: none; }
+  #clear .fact { display: none; margin: 8px 0 0; font-size: 13px; line-height: 1.55; background: #fff3e2; border-radius: 10px; padding: 8px 10px; text-align: left; }
+  #clear .fact.on { display: block; }
+  #clear .note { margin: 8px 0 0; color: var(--accent); font-size: 14px; font-weight: 800; line-height: 1.5; white-space: pre-line; }
+  #clear .note:empty { display: none; }
+  #clear .row { display: flex; gap: 8px; justify-content: center; margin-top: 12px; flex-wrap: wrap; }
+  #clear .row .primary { font-size: 18px; padding: 10px 30px; }
+
+  /* 背景の切り替え（ホームとステージ一覧の右上） */
+  #themeBtn { position: fixed; top: calc(env(safe-area-inset-top) + 10px); right: 12px; z-index: 15; width: 40px; height: 40px; padding: 0;
+    display: none; align-items: center; justify-content: center; }
+  #themeBtn.on { display: flex; }
+  #themeBtn svg { width: 20px; height: 20px; fill: currentColor; }
+
+  /* ---- 暗い背景（最初の黒い見た目） ---- */
+  html[data-theme="dark"] { background: #1d1a17; --ink: #f3ece1; --sub: #b5a993; --panel: #2a2622; --mat: #111; --bgflat: #1d1a17; }
+  html[data-theme="dark"] body { background: radial-gradient(ellipse 90% 60% at 50% 0%, #2b2621 0, rgba(29,26,23,0) 70%), #1d1a17; }
+  html[data-theme="dark"] button { box-shadow: 0 2px 8px rgba(0,0,0,0.45); }
+  html[data-theme="dark"] button.primary { box-shadow: 0 6px 16px rgba(242,153,74,0.3); }
+  html[data-theme="dark"] #home h1 { color: var(--ink); }
+  html[data-theme="dark"] #home .hero { box-shadow: 0 16px 40px rgba(0,0,0,0.6); }
+  html[data-theme="dark"] #home .total { text-shadow: none; }
+  html[data-theme="dark"] #map .tabs .bar2 { background: #3d3630; }
+  html[data-theme="dark"] #map .tabs button.locked { background: #24201d; color: #6f655a; }
+  html[data-theme="dark"] #map .tabs button.locked .st { color: #6f655a; }
+  html[data-theme="dark"] .card { background: #2a2622; box-shadow: 0 -3px 10px rgba(0,0,0,0.45), 0 3px 10px rgba(0,0,0,0.4); }
+  html[data-theme="dark"] .card .no { color: #c9a676; }
+  html[data-theme="dark"] .card .stars b { text-shadow: none; }
+  html[data-theme="dark"] .card .stars s { color: #4d453d; }
+  html[data-theme="dark"] .card .top svg { fill: #6f655a; }
+  html[data-theme="dark"] .card.locked { background: #221f1c; }
+  html[data-theme="dark"] .card.locked .no { color: #6f655a; }
+  html[data-theme="dark"] .card.locked .pic { background: #1a1816; }
+  html[data-theme="dark"] .card.locked .pic i { opacity: 0.15; }
+  html[data-theme="dark"] .prog { background: rgba(255,255,255,0.12); }
+  html[data-theme="dark"] #board { box-shadow: 0 18px 44px rgba(0,0,0,0.6); }
+  html[data-theme="dark"] .strip { box-shadow: 0 2px 6px rgba(0,0,0,0.35); }
+  html[data-theme="dark"] .strip.lifted { box-shadow: 0 14px 26px rgba(0,0,0,0.6); }
+  html[data-theme="dark"] .strip.done { box-shadow: none; }
+  html[data-theme="dark"] #hint { background: #2a2622; box-shadow: 0 4px 14px rgba(0,0,0,0.5); }
+  html[data-theme="dark"] #clear .card2 { background: rgba(42,38,34,0.96); box-shadow: 0 12px 34px rgba(0,0,0,0.55); }
+  html[data-theme="dark"] #clear .bigstars span { color: #4d453d; }
+  html[data-theme="dark"] #clear .bigstars span.got { color: var(--star); }
+  html[data-theme="dark"] #clear .factBtn, html[data-theme="dark"] #clear .fact { background: #3a332c; }
+
+  #toast { position: fixed; left: 50%; top: calc(env(safe-area-inset-top) + 14px); transform: translate(-50%, -160%); z-index: 30;
+    background: linear-gradient(180deg, #ffb860, var(--accent)); color: #fff; font-weight: 800; padding: 10px 20px; border-radius: 999px; white-space: nowrap;
+    box-shadow: 0 8px 22px rgba(150,90,30,0.35); transition: transform 0.45s cubic-bezier(.2,1.5,.4,1); pointer-events: none; }
+  #toast.on { transform: translate(-50%, 0); }
+  #fx { position: fixed; inset: 0; width: 100%; height: 100%; pointer-events: none; z-index: 25; }
+
+  /* 一時停止中は操作を受け付けず、動いている演出も止める */
+  body.paused { pointer-events: none; }
+  body.paused *, body.paused::after { animation-play-state: paused !important; }
+
+  /* ---- 画面の比率 ---- */
+  @media (max-height: 560px) {
+    #home { gap: 10px; } #home h1 { font-size: 26px; }
+    #clear .bigstars { font-size: 32px; height: 36px; }
+  }
+  /* 横長で背の低い画面（スマホの横向き）では、上のバーを左、お手本ボタンを右に寄せて盤面の高さを稼ぐ */
+  @media (min-aspect-ratio: 4/3) and (max-height: 700px) {
+    #play { flex-direction: row; align-items: center; }
+    .bar { flex-direction: column; justify-content: center; width: 140px; flex: none; }
+    .bar .info { order: -1; }
+    .prog { position: absolute; left: 50%; bottom: 2px; width: 40%; transform: translateX(-50%); height: 6px; }
+    #stage { height: 100%; }
+    .tools { width: 140px; flex: none; justify-content: center; flex-direction: column; align-items: center; }
+    #home { flex-direction: row; flex-wrap: wrap; align-content: center; column-gap: 40px; }
+    #home .hero { height: min(56vh, 240px); width: min(30vw, 200px); }
+    #clear { justify-content: flex-end; align-items: center; padding: 10px; }
+    #clear .card2 { max-width: 320px; max-height: 96vh; }
+  }
+</style>
+</head>
+<body>
+<div id="loading" aria-label="Loading"><i></i><i></i><i></i><i></i><i></i></div>
+
+<section id="home">
+  <div class="hero" id="homeHero"></div>
+  <div class="col">
+    <h1 id="homeTitle"></h1>
+    <button class="primary big" id="playBtn"></button>
+    <button id="mapBtn"></button>
+    <div class="total" id="homeTotal"></div>
+  </div>
+</section>
+
+<section id="map">
+  <div class="head"><button id="mapBack"></button></div>
+  <div class="tabs" id="tabs"></div>
+  <p class="msg" id="mapMsg"></p>
+  <div id="grid"></div>
+</section>
+
+<section id="play">
+  <div class="bar">
+    <button id="backBtn"></button>
+    <div class="info"><b id="stageName"></b><span id="moveCount"></span></div>
+    <button id="shuffleBtn"></button>
+  </div>
+  <div class="prog" id="prog"><i></i></div>
+  <div id="stage"><div id="board"><div id="peek"></div><div id="shine"></div></div><div id="pop"></div><div id="hint"></div></div>
+  <div class="tools"><button id="peekBtn"></button></div>
+</section>
+
+<div id="clear"><div class="card2">
+  <div class="bigstars" id="bigStars"><span>★</span><span>★</span><span>★</span></div>
+  <div class="work" id="clearWork"></div>
+  <button class="factBtn" id="factBtn"></button>
+  <div class="fact" id="clearFact"></div>
+  <div class="note" id="clearNote"></div>
+  <div class="row"><button id="againBtn"></button><button id="toMapBtn"></button><button id="nextBtn" class="primary"></button></div>
+</div></div>
+<button id="themeBtn" aria-label="Background"></button>
+<div id="toast"></div>
+<canvas id="fx"></canvas>
+
+<script>
+// ビルド時に build.mjs が名画の画像（base64）を埋め込む。並び順がステージ順
+const PAINTINGS = [{"id":"mona-lisa","title":"モナ・リザ","artist":"レオナルド・ダ・ヴィンチ","year":"1503年ごろ","fact":"1911年にルーヴル美術館から盗まれ、2年あまり後にイタリアで見つかった","en":{"title":"Mona Lisa","artist":"Leonardo da Vinci","year":"c. 1503","fact":"It was stolen from the Louvre in 1911 and found in Italy more than two years later."},"w":603,"h":900,"src":"img/mona-lisa.jpg","thumb":"img/t/mona-lisa.jpg"},{"id":"great-wave","title":"神奈川沖浪裏","artist":"葛飾北斎","year":"1831年","fact":"2024年からは、日本の千円札の裏にも描かれている","en":{"title":"The Great Wave off Kanagawa","artist":"Katsushika Hokusai","year":"1831","fact":"Since 2024 it has also appeared on the back of the Japanese 1,000-yen note."},"w":900,"h":604,"src":"img/great-wave.jpg","thumb":"img/t/great-wave.jpg"},{"id":"starry-night","title":"星月夜","artist":"フィンセント・ファン・ゴッホ","year":"1889年","fact":"ゴッホ自身は手紙で、この絵を「失敗」と呼んだ","en":{"title":"The Starry Night","artist":"Vincent van Gogh","year":"1889","fact":"Van Gogh himself called it a failure in one of his letters."},"w":900,"h":713,"src":"img/starry-night.jpg","thumb":"img/t/starry-night.jpg"},{"id":"red-fuji","title":"凱風快晴","artist":"葛飾北斎","year":"1830年代ごろ","fact":"朝日を受けて山肌が赤く染まる瞬間を描いた、通称「赤富士」","en":{"title":"Fine Wind, Clear Morning","artist":"Katsushika Hokusai","year":"c. 1830s","fact":"Known as \"Red Fuji\": the moment the morning sun turns the mountain red."},"w":900,"h":608,"src":"img/red-fuji.jpg","thumb":"img/t/red-fuji.jpg"},{"id":"sunflowers","title":"ひまわり","artist":"フィンセント・ファン・ゴッホ","year":"1888年","fact":"アルルで、ゴーギャンを迎える部屋を飾るために描いた連作の一枚","en":{"title":"Sunflowers","artist":"Vincent van Gogh","year":"1888","fact":"Painted in Arles to decorate the room where Gauguin would stay."},"w":504,"h":640,"src":"img/sunflowers.jpg","thumb":"img/t/sunflowers.jpg"},{"id":"scream","title":"叫び","artist":"エドヴァルド・ムンク","year":"1893年","fact":"耳をふさぐ人物が聞いているのは、自然を貫く叫びだった","en":{"title":"The Scream","artist":"Edvard Munch","year":"1893","fact":"The figure is not screaming: it covers its ears against a scream passing through nature."},"w":509,"h":640,"src":"img/scream.jpg","thumb":"img/t/scream.jpg"},{"id":"pearl-earring","title":"真珠の耳飾りの少女","artist":"ヨハネス・フェルメール","year":"1665年ごろ","fact":"1881年の競売で、わずか2ギルダー30セントで落札された","en":{"title":"Girl with a Pearl Earring","artist":"Johannes Vermeer","year":"c. 1665","fact":"At an auction in 1881 it sold for just two guilders and thirty cents."},"w":760,"h":900,"src":"img/pearl-earring.jpg","thumb":"img/t/pearl-earring.jpg"},{"id":"american-gothic","title":"アメリカン・ゴシック","artist":"グラント・ウッド","year":"1930年","fact":"モデルは画家の妹とかかりつけの歯医者で、父と娘という設定だった","en":{"title":"American Gothic","artist":"Grant Wood","year":"1930","fact":"The models were the painter's sister and his dentist, posing as a father and daughter."},"w":530,"h":640,"src":"img/american-gothic.jpg","thumb":"img/t/american-gothic.jpg"},{"id":"cafe-terrace","title":"夜のカフェテラス","artist":"フィンセント・ファン・ゴッホ","year":"1888年","fact":"ゴッホは妹への手紙で、これを「黒を使わない夜の絵」と書いた","en":{"title":"Café Terrace at Night","artist":"Vincent van Gogh","year":"1888","fact":"In a letter to his sister, Van Gogh called it a night painting without black."},"w":513,"h":640,"src":"img/cafe-terrace.jpg","thumb":"img/t/cafe-terrace.jpg"},{"id":"the-kiss","title":"接吻","artist":"グスタフ・クリムト","year":"1907〜1908年","fact":"金箔をふんだんに使った「黄金様式」の時期の代表作","en":{"title":"The Kiss","artist":"Gustav Klimt","year":"1907–1908","fact":"The best-known work of his \"Golden Period\", rich with gold leaf."},"w":897,"h":900,"src":"img/the-kiss.jpg","thumb":"img/t/the-kiss.jpg"},{"id":"milkmaid","title":"牛乳を注ぐ女","artist":"ヨハネス・フェルメール","year":"1660年ごろ","fact":"細く注がれる牛乳の一筋だけが、静かな部屋の中で唯一動いている","en":{"title":"The Milkmaid","artist":"Johannes Vermeer","year":"c. 1660","fact":"The thin stream of milk is the only thing moving in the quiet room."},"w":571,"h":640,"src":"img/milkmaid.jpg","thumb":"img/t/milkmaid.jpg"},{"id":"lady-ermine","title":"白貂を抱く貴婦人","artist":"レオナルド・ダ・ヴィンチ","year":"1490年ごろ","fact":"白貂（ギリシャ語でガレー）は、モデルの姓ガッレラーニに掛けたとされる","en":{"title":"Lady with an Ermine","artist":"Leonardo da Vinci","year":"c. 1490","fact":"The ermine (\"galê\" in Greek) is thought to be a pun on the sitter's name, Gallerani."},"w":476,"h":640,"src":"img/lady-ermine.jpg","thumb":"img/t/lady-ermine.jpg"},{"id":"wanderer","title":"雲海の上の旅人","artist":"カスパー・ダーヴィト・フリードリヒ","year":"1818年ごろ","fact":"人物を後ろ向きに描く「リュッケンフィグーア」は、フリードリヒの代名詞","en":{"title":"Wanderer above the Sea of Fog","artist":"Caspar David Friedrich","year":"c. 1818","fact":"Figures seen from behind became Friedrich's signature."},"w":502,"h":640,"src":"img/wanderer.jpg","thumb":"img/t/wanderer.jpg"},{"id":"night-watch","title":"夜警","artist":"レンブラント・ファン・レイン","year":"1642年","fact":"暗いのは夜だからではなく、表面のニスが黒ずんだせいだった","en":{"title":"The Night Watch","artist":"Rembrandt","year":"1642","fact":"It is not a night scene: the darkness came from varnish that darkened over time."},"w":640,"h":521,"src":"img/night-watch.jpg","thumb":"img/t/night-watch.jpg"},{"id":"gleaners","title":"落穂拾い","artist":"ジャン＝フランソワ・ミレー","year":"1857年","fact":"刈り取りのあとに残った穂を拾うのは、貧しい人に許された権利だった","en":{"title":"The Gleaners","artist":"Jean-François Millet","year":"1857","fact":"Picking up the grain left after the harvest was a right granted to the poor."},"w":640,"h":479,"src":"img/gleaners.jpg","thumb":"img/t/gleaners.jpg"},{"id":"water-lilies","title":"睡蓮","artist":"クロード・モネ","year":"1906年","fact":"描かれた池は、画家が自宅の庭に川の水を引いて造ったもの","en":{"title":"Water Lilies","artist":"Claude Monet","year":"1906","fact":"Monet made this pond himself, diverting a river into his garden."},"w":640,"h":615,"src":"img/water-lilies.jpg","thumb":"img/t/water-lilies.jpg"},{"id":"hunters-in-snow","title":"雪中の狩人","artist":"ピーテル・ブリューゲル","year":"1565年","fact":"1年の季節を描いた6点の連作の一つで、今残っているのは5点","en":{"title":"The Hunters in the Snow","artist":"Pieter Bruegel the Elder","year":"1565","fact":"One of a series of six seasons, of which five survive."},"w":900,"h":641,"src":"img/hunters-in-snow.jpg","thumb":"img/t/hunters-in-snow.jpg"},{"id":"grande-jatte","title":"グランド・ジャット島の日曜日の午後","artist":"ジョルジュ・スーラ","year":"1884〜1886年","fact":"色を混ぜずに小さな点を並べる「点描」で、約2年かけて描かれた","en":{"title":"A Sunday on La Grande Jatte","artist":"Georges Seurat","year":"1884–1886","fact":"Painted over about two years in tiny unmixed dots of colour: pointillism."},"w":900,"h":599,"src":"img/grande-jatte.jpg","thumb":"img/t/grande-jatte.jpg"},{"id":"las-meninas","title":"ラス・メニーナス","artist":"ディエゴ・ベラスケス","year":"1656年","fact":"奥の鏡に映るのは国王夫妻。画家自身も左で大きなキャンバスに向かっている","en":{"title":"Las Meninas","artist":"Diego Velázquez","year":"1656","fact":"The king and queen appear in the mirror at the back, and the painter stands at his canvas on the left."},"w":556,"h":640,"src":"img/las-meninas.jpg","thumb":"img/t/las-meninas.jpg"},{"id":"impression-sunrise","title":"印象・日の出","artist":"クロード・モネ","year":"1872年ごろ","fact":"批評家がこの題名をからかったことから「印象派」という名が生まれた","en":{"title":"Impression, Sunrise","artist":"Claude Monet","year":"c. 1872","fact":"A critic mocked its title, and that is how \"Impressionism\" got its name."},"w":640,"h":497,"src":"img/impression-sunrise.jpg","thumb":"img/t/impression-sunrise.jpg"},{"id":"renoir-moulin","title":"ムーラン・ド・ラ・ギャレット","artist":"ピエール＝オーギュスト・ルノワール","year":"1876年","fact":"パリ・モンマルトルの屋外ダンスホールで、日曜の午後のにぎわいを描いた","en":{"title":"Dance at Le Moulin de la Galette","artist":"Pierre-Auguste Renoir","year":"1876","fact":"It shows a sunny Sunday afternoon at an open-air dance hall in Montmartre, Paris."},"w":640,"h":476,"src":"img/renoir-moulin.jpg","thumb":"img/t/renoir-moulin.jpg"},{"id":"irises","title":"アイリス","artist":"フィンセント・ファン・ゴッホ","year":"1889年","fact":"サン＝レミの療養院に入ってすぐ、その庭に咲く花を描いた","en":{"title":"Irises","artist":"Vincent van Gogh","year":"1889","fact":"Van Gogh painted it in the garden of the asylum at Saint-Rémy, soon after he arrived."},"w":640,"h":496,"src":"img/irises.jpg","thumb":"img/t/irises.jpg"},{"id":"woman-parasol","title":"日傘をさす女性","artist":"クロード・モネ","year":"1875年","fact":"モデルはモネの妻カミーユと、息子のジャン","en":{"title":"Woman with a Parasol","artist":"Claude Monet","year":"1875","fact":"The models are Monet's wife Camille and their son Jean."},"w":725,"h":900,"src":"img/woman-parasol.jpg","thumb":"img/t/woman-parasol.jpg"},{"id":"boating-party","title":"舟遊びをする人々の昼食","artist":"ピエール＝オーギュスト・ルノワール","year":"1881年","fact":"左手前で子犬と遊ぶ女性は、のちにルノワールの妻になるアリーヌ","en":{"title":"Luncheon of the Boating Party","artist":"Pierre-Auguste Renoir","year":"1881","fact":"The woman playing with the little dog is Aline, who later married Renoir."},"w":640,"h":474,"src":"img/boating-party.jpg","thumb":"img/t/boating-party.jpg"},{"id":"the-swing","title":"ぶらんこ","artist":"ジャン＝オノレ・フラゴナール","year":"1767年ごろ","fact":"よく見ると、片方のピンクの靴が空中を飛んでいる","en":{"title":"The Swing","artist":"Jean-Honoré Fragonard","year":"c. 1767","fact":"Look closely: one of the woman's pink shoes is flying through the air."},"w":510,"h":640,"src":"img/the-swing.jpg","thumb":"img/t/the-swing.jpg"},{"id":"view-of-delft","title":"デルフトの眺望","artist":"ヨハネス・フェルメール","year":"1661年ごろ","fact":"作家プルーストが「世界でいちばん美しい絵」とたたえた","en":{"title":"View of Delft","artist":"Johannes Vermeer","year":"c. 1661","fact":"The writer Marcel Proust called it the most beautiful painting in the world."},"w":640,"h":534,"src":"img/view-of-delft.jpg","thumb":"img/t/view-of-delft.jpg"},{"id":"astronomer","title":"天文学者","artist":"ヨハネス・フェルメール","year":"1668年","fact":"対になる絵『地理学者』にも、同じ人物が描かれているとされる","en":{"title":"The Astronomer","artist":"Johannes Vermeer","year":"1668","fact":"Its companion piece, The Geographer, seems to show the same man."},"w":563,"h":640,"src":"img/astronomer.jpg","thumb":"img/t/astronomer.jpg"},{"id":"arnolfini","title":"アルノルフィーニ夫妻像","artist":"ヤン・ファン・エイク","year":"1434年","fact":"奥の丸い鏡に、二人の後ろ姿と戸口に立つ人物が映っている","en":{"title":"The Arnolfini Portrait","artist":"Jan van Eyck","year":"1434","fact":"The round mirror at the back reflects the couple from behind and two figures in the doorway."},"w":468,"h":640,"src":"img/arnolfini.jpg","thumb":"img/t/arnolfini.jpg"},{"id":"ambassadors","title":"大使たち","artist":"ハンス・ホルバイン（子）","year":"1533年","fact":"足もとの不思議な形は、斜めから見るとドクロになる","en":{"title":"The Ambassadors","artist":"Hans Holbein the Younger","year":"1533","fact":"The strange shape at their feet turns into a skull when seen from the side."},"w":640,"h":631,"src":"img/ambassadors.jpg","thumb":"img/t/ambassadors.jpg"},{"id":"blue-boy","title":"青衣の少年","artist":"トマス・ゲインズバラ","year":"1770年ごろ","fact":"2022年、アメリカに渡ってからちょうど100年ぶりにロンドンで展示された","en":{"title":"The Blue Boy","artist":"Thomas Gainsborough","year":"c. 1770","fact":"In 2022 it went on show in London again, exactly 100 years after it left for America."},"w":440,"h":640,"src":"img/blue-boy.jpg","thumb":"img/t/blue-boy.jpg"},{"id":"hay-wain","title":"干し草車","artist":"ジョン・コンスタブル","year":"1821年","fact":"左に描かれた家は、今もイギリスのサフォークに残っている","en":{"title":"The Hay Wain","artist":"John Constable","year":"1821","fact":"The cottage on the left still stands in Suffolk, England, today."},"w":640,"h":442,"src":"img/hay-wain.jpg","thumb":"img/t/hay-wain.jpg"},{"id":"ninth-wave","title":"第九の波涛","artist":"イヴァン・アイヴァゾフスキー","year":"1850年","fact":"船乗りの言い伝えでは、9番目の波がいちばん大きいとされる","en":{"title":"The Ninth Wave","artist":"Ivan Aivazovsky","year":"1850","fact":"Sailors' lore says the ninth wave is the biggest of all."},"w":640,"h":430,"src":"img/ninth-wave.jpg","thumb":"img/t/ninth-wave.jpg"},{"id":"wheatfield-crows","title":"カラスのいる麦畑","artist":"フィンセント・ファン・ゴッホ","year":"1890年","fact":"亡くなる直前の夏、オーヴェルで描いた最後期の作品の一つ","en":{"title":"Wheatfield with Crows","artist":"Vincent van Gogh","year":"1890","fact":"Painted in Auvers in the summer of 1890, it is among his very last works."},"w":640,"h":307,"src":"img/wheatfield-crows.jpg","thumb":"img/t/wheatfield-crows.jpg"},{"id":"proverbs","title":"ネーデルラントの諺","artist":"ピーテル・ブリューゲル","year":"1559年","fact":"100を超えることわざが、一枚の村の絵に描きこまれている","en":{"title":"Netherlandish Proverbs","artist":"Pieter Bruegel the Elder","year":"1559","fact":"More than 100 Dutch proverbs are hidden in this one village scene."},"w":640,"h":457,"src":"img/proverbs.jpg","thumb":"img/t/proverbs.jpg"},{"id":"napoleon-coronation","title":"ナポレオン一世の戴冠式","artist":"ジャック＝ルイ・ダヴィッド","year":"1807年","fact":"描かれているのは、ナポレオンが皇后ジョゼフィーヌに冠をさずける場面","en":{"title":"The Coronation of Napoleon","artist":"Jacques-Louis David","year":"1807","fact":"It shows Napoleon placing a crown on Empress Josephine, not on himself."},"w":640,"h":398,"src":"img/napoleon-coronation.jpg","thumb":"img/t/napoleon-coronation.jpg"},{"id":"adele","title":"アデーレ・ブロッホ＝バウアーの肖像 I","artist":"グスタフ・クリムト","year":"1907年","fact":"金箔をふんだんに使い、2006年には当時の絵画の最高額で買われた","en":{"title":"Portrait of Adele Bloch-Bauer I","artist":"Gustav Klimt","year":"1907","fact":"Rich with gold leaf, it sold in 2006 for a record price for a painting at the time."},"w":640,"h":639,"src":"img/adele.jpg","thumb":"img/t/adele.jpg"},{"id":"ohashi-rain","title":"大はしあたけの夕立","artist":"歌川広重","year":"1857年","fact":"ゴッホがこの版画を油絵で模写している","en":{"title":"Sudden Shower over Shin-Ōhashi Bridge","artist":"Utagawa Hiroshige","year":"1857","fact":"Van Gogh made a copy of this print in oil paint."},"w":439,"h":640,"src":"img/ohashi-rain.jpg","thumb":"img/t/ohashi-rain.jpg"},{"id":"mikaeri","title":"見返り美人図","artist":"菱川師宣","year":"17世紀","fact":"1948年にこの絵の切手が出て、切手収集の人気者になった","en":{"title":"Beauty Looking Back","artist":"Hishikawa Moronobu","year":"17th century","fact":"A 1948 Japanese stamp of this picture became a famous collectors’ favorite."},"w":316,"h":640,"src":"img/mikaeri.jpg","thumb":"img/t/mikaeri.jpg"},{"id":"fujin-raijin","title":"風神雷神図屏風","artist":"俵屋宗達","year":"17世紀","fact":"のちに尾形光琳や酒井抱一も、この絵を写した屏風を描いている","en":{"title":"Wind God and Thunder God","artist":"Tawaraya Sōtatsu","year":"17th century","fact":"Later painters Ogata Kōrin and Sakai Hōitsu each painted their own copies of it."},"w":640,"h":287,"src":"img/fujin-raijin.jpg","thumb":"img/t/fujin-raijin.jpg"},{"id":"folies-bergere","title":"フォリー・ベルジェールのバー","artist":"エドゥアール・マネ","year":"1882年","fact":"マネが最後に完成させた大作","en":{"title":"A Bar at the Folies-Bergère","artist":"Édouard Manet","year":"1882","fact":"It was Manet's last major painting."},"w":640,"h":470,"src":"img/folies-bergere.jpg","thumb":"img/t/folies-bergere.jpg"},{"id":"last-supper","title":"最後の晩餐","artist":"レオナルド・ダ・ヴィンチ","year":"1495〜1498年","fact":"ミラノの修道院の食堂の壁に描かれた。幅は約9mある","en":{"title":"The Last Supper","artist":"Leonardo da Vinci","year":"1495–1498","fact":"It covers a wall of a monastery dining hall in Milan, about 9 m wide."},"w":900,"h":469,"src":"img/last-supper.jpg","thumb":"img/t/last-supper.jpg"},{"id":"school-athens","title":"アテネの学堂","artist":"ラファエロ・サンティ","year":"1509〜1511年","fact":"中央のプラトンは、レオナルド・ダ・ヴィンチがモデルといわれる","en":{"title":"The School of Athens","artist":"Raphael","year":"1509–1511","fact":"Plato in the center is said to be modeled on Leonardo da Vinci."},"w":900,"h":698,"src":"img/school-athens.jpg","thumb":"img/t/school-athens.jpg"},{"id":"bedroom","title":"アルルの寝室","artist":"フィンセント・ファン・ゴッホ","year":"1888年","fact":"ゴッホは同じ寝室を3回描いた。これは最初のもの","en":{"title":"The Bedroom","artist":"Vincent van Gogh","year":"1888","fact":"Van Gogh painted this bedroom three times. This is the first."},"w":900,"h":714,"src":"img/bedroom.jpg","thumb":"img/t/bedroom.jpg"},{"id":"almond-blossom","title":"花咲くアーモンドの木の枝","artist":"フィンセント・ファン・ゴッホ","year":"1890年","fact":"弟テオに息子が生まれたお祝いに描いた","en":{"title":"Almond Blossom","artist":"Vincent van Gogh","year":"1890","fact":"He painted it to celebrate the birth of his brother Theo's son."},"w":900,"h":711,"src":"img/almond-blossom.jpg","thumb":"img/t/almond-blossom.jpg"},{"id":"angelus","title":"晩鐘","artist":"ジャン＝フランソワ・ミレー","year":"1857〜1859年","fact":"遠くの教会の鐘に合わせて、夫婦が祈りをささげている","en":{"title":"The Angelus","artist":"Jean-François Millet","year":"1857–1859","fact":"The couple pause to pray as the distant church bell rings."},"w":900,"h":748,"src":"img/angelus.jpg","thumb":"img/t/angelus.jpg"},{"id":"gogh-self","title":"自画像","artist":"フィンセント・ファン・ゴッホ","year":"1889年","fact":"背景の渦巻き模様が服にまで続いている","en":{"title":"Self-Portrait","artist":"Vincent van Gogh","year":"1889","fact":"The swirls in the background flow into his coat."},"w":712,"h":900,"src":"img/gogh-self.jpg","thumb":"img/t/gogh-self.jpg"},{"id":"napoleon-alps","title":"サン＝ベルナール峠を越えるボナパルト","artist":"ジャック＝ルイ・ダヴィッド","year":"1801年","fact":"実際のナポレオンは、晴れた日にラバに乗って峠を越えた","en":{"title":"Napoleon Crossing the Alps","artist":"Jacques-Louis David","year":"1801","fact":"In reality, Napoleon crossed on a mule on a fine day."},"w":739,"h":900,"src":"img/napoleon-alps.jpg","thumb":"img/t/napoleon-alps.jpg"},{"id":"sower","title":"種まく人","artist":"ジャン＝フランソワ・ミレー","year":"1850年","fact":"ゴッホはこの絵にあこがれて、何度も模写した","en":{"title":"The Sower","artist":"Jean-François Millet","year":"1850","fact":"Van Gogh admired it and copied it many times."},"w":731,"h":900,"src":"img/sower.jpg","thumb":"img/t/sower.jpg"},{"id":"yellow-house","title":"黄色い家","artist":"フィンセント・ファン・ゴッホ","year":"1888年","fact":"ゴッホがこの家を借り、ゴーギャンと2か月ほど一緒に暮らした","en":{"title":"The Yellow House","artist":"Vincent van Gogh","year":"1888","fact":"Van Gogh rented this house and lived there with Gauguin for about two months."},"w":900,"h":698,"src":"img/yellow-house.jpg","thumb":"img/t/yellow-house.jpg"},{"id":"auvers-church","title":"オーヴェルの教会","artist":"フィンセント・ファン・ゴッホ","year":"1890年","fact":"亡くなる少し前、最後に暮らした村の教会を描いた","en":{"title":"The Church at Auvers","artist":"Vincent van Gogh","year":"1890","fact":"He painted the village church shortly before he died."},"w":697,"h":900,"src":"img/auvers-church.jpg","thumb":"img/t/auvers-church.jpg"},{"id":"belle-ferronniere","title":"ミラノの貴婦人の肖像","artist":"レオナルド・ダ・ヴィンチ","year":"1495年ごろ","fact":"額の細い飾りひもは、この絵の名から「フェロニエール」と呼ばれるようになった","en":{"title":"La Belle Ferronnière","artist":"Leonardo da Vinci","year":"c. 1495","fact":"The thin band on her forehead is now called a ferronnière, after this painting."},"w":621,"h":900,"src":"img/belle-ferronniere.jpg","thumb":"img/t/belle-ferronniere.jpg"},{"id":"woman-balance","title":"天秤を持つ女","artist":"ヨハネス・フェルメール","year":"1664年ごろ","fact":"天秤の皿は空で、何も量っていない","en":{"title":"Woman Holding a Balance","artist":"Johannes Vermeer","year":"c. 1664","fact":"The pans of the balance are empty. She is not weighing anything."},"w":796,"h":900,"src":"img/woman-balance.jpg","thumb":"img/t/woman-balance.jpg"},{"id":"little-street","title":"小路","artist":"ヨハネス・フェルメール","year":"1658年ごろ","fact":"描かれた家の場所は、古い税の記録から2015年に特定された","en":{"title":"The Little Street","artist":"Johannes Vermeer","year":"c. 1658","fact":"In 2015, old tax records showed where the houses stood."},"w":727,"h":900,"src":"img/little-street.jpg","thumb":"img/t/little-street.jpg"},{"id":"lacemaker","title":"レースを編む女","artist":"ヨハネス・フェルメール","year":"1669〜1670年ごろ","fact":"縦24cmほどで、フェルメールの絵の中でいちばん小さい","en":{"title":"The Lacemaker","artist":"Johannes Vermeer","year":"c. 1669–1670","fact":"About 24 cm tall, it is Vermeer's smallest painting."},"w":785,"h":900,"src":"img/lacemaker.jpg","thumb":"img/t/lacemaker.jpg"},{"id":"laughing-cavalier","title":"笑う騎士","artist":"フランス・ハルス","year":"1624年","fact":"実は大笑いはしておらず、ほほえむ程度。題名は200年以上あとにつけられた","en":{"title":"The Laughing Cavalier","artist":"Frans Hals","year":"1624","fact":"He is only smiling, not laughing. The title came more than 200 years later."},"w":737,"h":900,"src":"img/laughing-cavalier.jpg","thumb":"img/t/laughing-cavalier.jpg"},{"id":"washington-delaware","title":"デラウェア川を渡るワシントン","artist":"エマヌエル・ロイツェ","year":"1851年","fact":"実際の渡河は真夜中だったが、絵では夜明けの光の中に描かれている","en":{"title":"Washington Crossing the Delaware","artist":"Emanuel Leutze","year":"1851","fact":"The real crossing happened at night, but the painting shows it at dawn."},"w":900,"h":528,"src":"img/washington-delaware.jpg","thumb":"img/t/washington-delaware.jpg"},{"id":"peasant-wedding","title":"農民の婚宴","artist":"ピーテル・ブリューゲル","year":"1568年","fact":"花嫁は緑の幕の前の女性。花婿がどこにいるかは今も議論されている","en":{"title":"The Peasant Wedding","artist":"Pieter Bruegel the Elder","year":"1568","fact":"The bride sits before the green cloth. Where the groom is, people still debate."},"w":900,"h":623,"src":"img/peasant-wedding.jpg","thumb":"img/t/peasant-wedding.jpg"},{"id":"paris-rainy","title":"パリの通り、雨の日","artist":"ギュスターヴ・カイユボット","year":"1877年","fact":"工事で新しく広くなったばかりのパリの通りを描いている","en":{"title":"Paris Street; Rainy Day","artist":"Gustave Caillebotte","year":"1877","fact":"It shows a Paris street that had just been rebuilt and widened."},"w":900,"h":698,"src":"img/paris-rainy.jpg","thumb":"img/t/paris-rainy.jpg"},{"id":"woman-blue","title":"青衣の女","artist":"ヨハネス・フェルメール","year":"1663年ごろ","fact":"手紙の差出人は描かれず、壁の地図と読む女性の静けさだけがある","en":{"title":"Woman Reading a Letter","artist":"Johannes Vermeer","year":"c. 1663","fact":"The sender is never shown, only a map on the wall and the quiet reader."},"w":751,"h":900,"src":"img/woman-blue.jpg","thumb":"img/t/woman-blue.jpg"},{"id":"umbrellas","title":"雨傘","artist":"ピエール＝オーギュスト・ルノワール","year":"1881〜1886年ごろ","fact":"描き始めから数年たって描き足したため、右と左で筆づかいが違う","en":{"title":"The Umbrellas","artist":"Pierre-Auguste Renoir","year":"c. 1881–1886","fact":"Renoir came back years later, so the two sides are painted differently."},"w":572,"h":900,"src":"img/umbrellas.jpg","thumb":"img/t/umbrellas.jpg"},{"id":"two-sisters","title":"二人の姉妹（テラスにて）","artist":"ピエール＝オーギュスト・ルノワール","year":"1881年","fact":"実は姉妹ではなく、モデルの2人に血のつながりはない","en":{"title":"Two Sisters (On the Terrace)","artist":"Pierre-Auguste Renoir","year":"1881","fact":"The two models were not actually sisters."},"w":725,"h":900,"src":"img/two-sisters.jpg","thumb":"img/t/two-sisters.jpg"},{"id":"sainte-victoire","title":"サント＝ヴィクトワール山","artist":"ポール・セザンヌ","year":"1904年ごろ","fact":"セザンヌはこの山を油絵と水彩で80点以上描いた","en":{"title":"Mont Sainte-Victoire","artist":"Paul Cézanne","year":"c. 1904","fact":"Cézanne painted this mountain more than 80 times."},"w":900,"h":717,"src":"img/sainte-victoire.jpg","thumb":"img/t/sainte-victoire.jpg"},{"id":"harvesters","title":"穀物の収穫","artist":"ピーテル・ブリューゲル","year":"1565年","fact":"夏の麦刈りの昼休みを描いた絵。木陰で食事をしたり昼寝をしたりする農民の姿が見える。","en":{"title":"The Harvesters","artist":"Pieter Bruegel the Elder","year":"1565","fact":"A summer wheat harvest at lunchtime. Workers eat and nap in the shade of a tree."},"w":900,"h":655,"src":"img/harvesters.jpg","thumb":"img/t/harvesters.jpg"},{"id":"red-vineyard","title":"赤い葡萄畑","artist":"フィンセント・ファン・ゴッホ","year":"1888年","fact":"ゴッホが生きているうちに売れたことがはっきり分かっている、ほぼ唯一の油絵とされる。","en":{"title":"The Red Vineyard","artist":"Vincent van Gogh","year":"1888","fact":"Often said to be the only painting Van Gogh is known to have sold in his lifetime."},"w":900,"h":717,"src":"img/red-vineyard.jpg","thumb":"img/t/red-vineyard.jpg"},{"id":"boy-fruit","title":"果物籠を持つ少年","artist":"カラヴァッジョ","year":"1593年ごろ","fact":"ローマに出てきたばかりの若いカラヴァッジョの作品。籠の果物や葉が細かく描き込まれている。","en":{"title":"Boy with a Basket of Fruit","artist":"Caravaggio","year":"c. 1593","fact":"An early work from Caravaggio's first years in Rome. The fruit and leaves are painted in fine detail."},"w":861,"h":900,"src":"img/boy-fruit.jpg","thumb":"img/t/boy-fruit.jpg"},{"id":"balcony","title":"バルコニー","artist":"エドゥアール・マネ","year":"1868〜69年","fact":"左に座っているのは、のちに画家として活躍するベルト・モリゾ。","en":{"title":"The Balcony","artist":"Édouard Manet","year":"1868–69","fact":"The seated woman on the left is Berthe Morisot, who became a noted painter herself."},"w":648,"h":900,"src":"img/balcony.jpg","thumb":"img/t/balcony.jpg"},{"id":"recamier","title":"レカミエ夫人の肖像","artist":"ジャック＝ルイ・ダヴィッド","year":"1800年","fact":"この絵から、背もたれが片側だけの長いすが「レカミエ」と呼ばれるようになった。","en":{"title":"Madame Récamier","artist":"Jacques-Louis David","year":"1800","fact":"This portrait gave its name to the récamier, a daybed with a raised end."},"w":900,"h":641,"src":"img/recamier.jpg","thumb":"img/t/recamier.jpg"},{"id":"mr-mrs-andrews","title":"アンドリューズ夫妻","artist":"トマス・ゲインズバラ","year":"1750年ごろ","fact":"結婚したばかりの夫婦と、その土地の畑を一緒に描いている。夫人のひざの上は描きかけのまま。","en":{"title":"Mr and Mrs Andrews","artist":"Thomas Gainsborough","year":"c. 1750","fact":"A newly married couple shown with their own farmland. The patch on her lap was left unfinished."},"w":900,"h":528,"src":"img/mr-mrs-andrews.jpg","thumb":"img/t/mr-mrs-andrews.jpg"},{"id":"chalk-cliffs","title":"リューゲン島の白亜岩","artist":"カスパー・ダーヴィト・フリードリヒ","year":"1818年","fact":"新婚旅行で訪れたバルト海の島の白い崖を描いた絵。","en":{"title":"Chalk Cliffs on Rügen","artist":"Caspar David Friedrich","year":"1818","fact":"Painted after the artist's honeymoon on a Baltic island with white chalk cliffs."},"w":705,"h":900,"src":"img/chalk-cliffs.jpg","thumb":"img/t/chalk-cliffs.jpg"},{"id":"potato-eaters","title":"ジャガイモを食べる人々","artist":"フィンセント・ファン・ゴッホ","year":"1885年","fact":"ゴッホが初めて大作として挑んだ作品。土を耕した手で食べる農民の姿を描いた","en":{"title":"The Potato Eaters","artist":"Vincent van Gogh","year":"1885","fact":"Van Gogh's first large ambitious painting: peasants eating with the hands that dug the soil."},"w":640,"h":453,"src":"img/potato-eaters.jpg","thumb":"img/t/potato-eaters.jpg"},{"id":"lakeside","title":"湖畔","artist":"黒田清輝","year":"1897年","fact":"モデルの照子は、のちに黒田清輝の妻になった","en":{"title":"Lakeside","artist":"Kuroda Seiki","year":"1897","fact":"The model, Teruko, later became Kuroda's wife."},"w":640,"h":524,"src":"img/lakeside.jpg","thumb":"img/t/lakeside.jpg"},{"id":"oath-horatii","title":"ホラティウス兄弟の誓い","artist":"ジャック＝ルイ・ダヴィッド","year":"1784年","fact":"父が掲げる3本の剣へ、3兄弟が腕を伸ばして誓う。新古典主義の出発点となった作品","en":{"title":"The Oath of the Horatii","artist":"Jacques-Louis David","year":"1784","fact":"Three brothers stretch their arms toward the swords their father holds up. It became a starting point of Neoclassicism."},"w":640,"h":497,"src":"img/oath-horatii.jpg","thumb":"img/t/oath-horatii.jpg"},{"id":"ginevra","title":"ジネヴラ・デ・ベンチの肖像","artist":"レオナルド・ダ・ヴィンチ","year":"1474〜1478年ごろ","fact":"背後のねずの木（イタリア語でジネプロ）は、モデルの名ジネヴラに掛けている","en":{"title":"Ginevra de' Benci","artist":"Leonardo da Vinci","year":"c. 1474–1478","fact":"The juniper behind her (ginepro in Italian) is a play on her name, Ginevra."},"w":621,"h":640,"src":"img/ginevra.jpg","thumb":"img/t/ginevra.jpg"},{"id":"three-beauties","title":"当時三美人","artist":"喜多川歌麿","year":"1790年代","fact":"描かれたのは、当時の江戸で評判だった実在の3人の娘たち","en":{"title":"Three Beauties of the Present Day","artist":"Kitagawa Utamaro","year":"1790s","fact":"The three were real young women who were famous in Edo at the time."},"w":437,"h":640,"src":"img/three-beauties.jpg","thumb":"img/t/three-beauties.jpg"},{"id":"sistine-madonna","title":"システィーナの聖母","artist":"ラファエロ・サンティ","year":"1512〜1513年","fact":"下で頬杖をつく2人の天使は、切り取られてグッズや切手で世界中に広まった","en":{"title":"Sistine Madonna","artist":"Raphael","year":"1512–1513","fact":"The two little angels resting their chins at the bottom became famous worldwide on cards, stamps and goods."},"w":471,"h":640,"src":"img/sistine-madonna.jpg","thumb":"img/t/sistine-madonna.jpg"},{"id":"surrender-breda","title":"ブレダの開城","artist":"ディエゴ・ベラスケス","year":"1635年","fact":"立ち並ぶ槍から、スペインでは「槍」という愛称で呼ばれていた","en":{"title":"The Surrender of Breda","artist":"Diego Velázquez","year":"1635","fact":"Because of its row of upright lances, it is nicknamed \"The Lances\" in Spain."},"w":640,"h":528,"src":"img/surrender-breda.jpg","thumb":"img/t/surrender-breda.jpg"},{"id":"pine-trees","title":"松林図屏風","artist":"長谷川等伯","year":"16世紀","fact":"墨の濃淡だけで霧の中の松林を描いた、日本の水墨画の最高傑作の一つ","en":{"title":"Pine Trees","artist":"Hasegawa Tōhaku","year":"16th century","fact":"Using only shades of ink, it shows pines in mist. It is one of the greatest Japanese ink paintings."},"w":640,"h":300,"src":"img/pine-trees.jpg","thumb":"img/t/pine-trees.jpg"},{"id":"calling-matthew","title":"聖マタイの召命","artist":"カラヴァッジョ","year":"1599〜1600年","fact":"マタイは指を差すひげの男か、端でうつむく若者か。意見はいまも分かれている","en":{"title":"The Calling of Saint Matthew","artist":"Caravaggio","year":"1599–1600","fact":"Is Matthew the bearded man pointing, or the young man looking down at the end of the table? People still disagree."},"w":640,"h":605,"src":"img/calling-matthew.jpg","thumb":"img/t/calling-matthew.jpg"},{"id":"jewish-bride","title":"ユダヤの花嫁","artist":"レンブラント・ファン・レイン","year":"1667年ごろ","fact":"ゴッホは「この絵の前に2週間座れるなら寿命を10年縮めてもいい」と語った","en":{"title":"The Jewish Bride","artist":"Rembrandt","year":"c. 1667","fact":"Van Gogh said he would give ten years of his life to sit in front of it for two weeks."},"w":640,"h":467,"src":"img/jewish-bride.jpg","thumb":"img/t/jewish-bride.jpg"},{"id":"art-of-painting","title":"絵画芸術","artist":"ヨハネス・フェルメール","year":"1666〜1668年","fact":"フェルメールはこの絵を売らず、死後は妻が借金の取り立てから守ろうとした","en":{"title":"The Art of Painting","artist":"Johannes Vermeer","year":"1666–1668","fact":"Vermeer never sold it, and after his death his wife tried to keep it from his creditors."},"w":539,"h":640,"src":"img/art-of-painting.jpg","thumb":"img/t/art-of-painting.jpg"},{"id":"red-white-plum","title":"紅白梅図屏風","artist":"尾形光琳","year":"18世紀","fact":"中央の流れの渦巻き模様は「光琳波」と呼ばれ、着物の柄などに広まった","en":{"title":"Red and White Plum Blossoms","artist":"Ogata Kōrin","year":"18th century","fact":"The swirling pattern of the stream in the middle, called \"Kōrin waves,\" spread to kimono designs."},"w":640,"h":285,"src":"img/red-white-plum.jpg","thumb":"img/t/red-white-plum.jpg"},{"id":"storm-galilee","title":"ガリラヤの海の嵐","artist":"レンブラント・ファン・レイン","year":"1633年","fact":"1990年に美術館から盗まれ、いまも見つかっていない","en":{"title":"The Storm on the Sea of Galilee","artist":"Rembrandt","year":"1633","fact":"It was stolen from a museum in 1990 and has never been found."},"w":515,"h":640,"src":"img/storm-galilee.jpg","thumb":"img/t/storm-galilee.jpg"},{"id":"whistlers-mother","title":"灰色と黒のアレンジメント第1番","artist":"ジェームズ・マクニール・ホイッスラー","year":"1871年","fact":"画家は、母の肖像ではなく灰色と黒の配置の研究だと題名で示した","en":{"title":"Whistler's Mother","artist":"James McNeill Whistler","year":"1871","fact":"Its real title, Arrangement in Grey and Black No. 1, says it is a study of colours, not just a portrait."},"w":640,"h":570,"src":"img/whistlers-mother.jpg","thumb":"img/t/whistlers-mother.jpg"},{"id":"when-marry","title":"いつ結婚するの","artist":"ポール・ゴーギャン","year":"1892年","fact":"2015年、史上最高額級の値段で売買されたと報じられた","en":{"title":"When Will You Marry?","artist":"Paul Gauguin","year":"1892","fact":"In 2015 it was reported to have sold for one of the highest prices ever paid for a painting."},"w":482,"h":640,"src":"img/when-marry.jpg","thumb":"img/t/when-marry.jpg"},{"id":"sharaku-edobei","title":"三代目大谷鬼次の奴江戸兵衛","artist":"東洲斎写楽","year":"1794年","fact":"写楽の活動はわずか10か月ほど。正体は阿波の能役者・斎藤十郎兵衛という説が有力","en":{"title":"Ōtani Oniji III as Yakko Edobei","artist":"Tōshūsai Sharaku","year":"1794","fact":"Sharaku was active for only about ten months, and who he really was is still debated."},"w":411,"h":640,"src":"img/sharaku-edobei.jpg","thumb":"img/t/sharaku-edobei.jpg"},{"id":"wedding-cana","title":"カナの婚礼","artist":"パオロ・ヴェロネーゼ","year":"1562〜1563年","fact":"ルーヴルで最も大きな絵で、同じ展示室の向かいには《モナ・リザ》が掛かっている","en":{"title":"The Wedding at Cana","artist":"Paolo Veronese","year":"1562–1563","fact":"It is the largest painting in the Louvre, and the Mona Lisa hangs across the same room."},"w":640,"h":429,"src":"img/wedding-cana.jpg","thumb":"img/t/wedding-cana.jpg"},{"id":"annunciation","title":"受胎告知","artist":"レオナルド・ダ・ヴィンチ","year":"1472〜1476年ごろ","fact":"聖母の腕が長く見えるのは、右下から見上げる位置を想定したためという説がある","en":{"title":"Annunciation","artist":"Leonardo da Vinci","year":"c. 1472–1476","fact":"One theory says Mary's arm looks long because it was meant to be seen from below and to the right."},"w":640,"h":285,"src":"img/annunciation.jpg","thumb":"img/t/annunciation.jpg"},{"id":"charles-iv-family","title":"カルロス4世の家族","artist":"フランシスコ・デ・ゴヤ","year":"1800年","fact":"左奥の暗がりに、キャンバスに向かうゴヤ自身が描き込まれている","en":{"title":"Charles IV of Spain and His Family","artist":"Francisco Goya","year":"1800","fact":"Goya painted himself at his canvas in the shadows at the back left."},"w":640,"h":534,"src":"img/charles-iv-family.jpg","thumb":"img/t/charles-iv-family.jpg"},{"id":"salmon","title":"鮭","artist":"高橋由一","year":"1877年ごろ","fact":"縄で吊るされ、身が半分切り取られた新巻鮭を、細長い画面いっぱいに描いた","en":{"title":"Salmon","artist":"Takahashi Yuichi","year":"c. 1877","fact":"A salted salmon hanging from a rope, half cut away, fills the tall narrow picture."},"w":213,"h":640,"src":"img/salmon.jpg","thumb":"img/t/salmon.jpg"},{"id":"prodigal-son","title":"放蕩息子の帰還","artist":"レンブラント・ファン・レイン","year":"1668年ごろ","fact":"息子を抱く父の両手は、片方は太く男性的、もう片方は細く女性的に描き分けられている","en":{"title":"The Return of the Prodigal Son","artist":"Rembrandt","year":"c. 1668","fact":"The father's two hands are painted differently: one broad and strong, the other slender and gentle."},"w":491,"h":640,"src":"img/prodigal-son.jpg","thumb":"img/t/prodigal-son.jpg"},{"id":"blind-leading","title":"盲人の寓話","artist":"ピーテル・ブリューゲル","year":"1568年","fact":"「盲人が盲人を導けば、ふたりとも穴に落ちる」という聖書の一節を描いた","en":{"title":"The Blind Leading the Blind","artist":"Pieter Bruegel the Elder","year":"1568","fact":"It shows the Bible saying: if the blind lead the blind, both will fall into a ditch."},"w":640,"h":360,"src":"img/blind-leading.jpg","thumb":"img/t/blind-leading.jpg"},{"id":"supper-emmaus","title":"エマオの晩餐","artist":"カラヴァッジョ","year":"1601年","fact":"テーブルの端からはみ出した果物かごが、こちら側へ飛び出してくるように見える","en":{"title":"Supper at Emmaus","artist":"Caravaggio","year":"1601","fact":"The fruit basket sticking out over the table's edge seems about to fall toward you."},"w":640,"h":456,"src":"img/supper-emmaus.jpg","thumb":"img/t/supper-emmaus.jpg"},{"id":"durer-self","title":"自画像","artist":"アルブレヒト・デューラー","year":"1500年","fact":"当時キリスト像に使われた真正面の構図で、28歳の自分自身を描いた","en":{"title":"Self-Portrait at 28","artist":"Albrecht Dürer","year":"1500","fact":"He painted himself face-on, a pose used at the time for pictures of Christ."},"w":454,"h":640,"src":"img/durer-self.jpg","thumb":"img/t/durer-self.jpg"},{"id":"view-toledo","title":"トレドの風景","artist":"エル・グレコ","year":"1596〜1600年ごろ","fact":"大聖堂の位置を実際とは変えるなど、見たままではなく心の中の景色として描かれた","en":{"title":"View of Toledo","artist":"El Greco","year":"c. 1596–1600","fact":"He moved the cathedral from its real place, painting the city as he felt it rather than as it looked."},"w":569,"h":640,"src":"img/view-toledo.jpg","thumb":"img/t/view-toledo.jpg"},{"id":"clothed-maja","title":"着衣のマハ","artist":"フランシスコ・デ・ゴヤ","year":"1800〜1805年ごろ","fact":"同じ姿勢の対になる作品があり、2点並べてプラド美術館に展示されている","en":{"title":"The Clothed Maja","artist":"Francisco Goya","year":"c. 1800–1805","fact":"It has a matching partner in the same pose, and the two hang side by side in the Prado."},"w":640,"h":322,"src":"img/clothed-maja.jpg","thumb":"img/t/clothed-maja.jpg"},{"id":"assumption","title":"聖母被昇天","artist":"ティツィアーノ","year":"1516〜1518年","fact":"縦7m近い大作で、描かれてから約500年、同じ教会の主祭壇を飾り続けている","en":{"title":"Assumption of the Virgin","artist":"Titian","year":"1516–1518","fact":"Nearly 7 metres tall, it has stood over the same church's high altar for about 500 years."},"w":348,"h":640,"src":"img/assumption.jpg","thumb":"img/t/assumption.jpg"},{"id":"temeraire","title":"戦艦テメレール","artist":"ジョゼフ・マロード・ウィリアム・ターナー","year":"1839年","fact":"トラファルガーの海戦で戦った戦艦が、解体されるため蒸気の引き船に曳かれていく","en":{"title":"The Fighting Temeraire","artist":"J. M. W. Turner","year":"1839","fact":"A warship from the Battle of Trafalgar is towed by a steam tug to be broken up."},"w":640,"h":475,"src":"img/temeraire.jpg","thumb":"img/t/temeraire.jpg"},{"id":"women-algiers","title":"アルジェの女たち","artist":"ウジェーヌ・ドラクロワ","year":"1834年","fact":"画家は旅の帰りに、アルジェの家の奥にある女性たちの部屋を見せてもらった","en":{"title":"The Women of Algiers","artist":"Eugène Delacroix","year":"1834","fact":"On his way home from a journey, Delacroix was allowed to see the women's rooms of a house in Algiers."},"w":640,"h":498,"src":"img/women-algiers.jpg","thumb":"img/t/women-algiers.jpg"},{"id":"monet-dejeuner","title":"草上の昼食（中央部分）","artist":"クロード・モネ","year":"1865〜1866年","fact":"家賃のかたに預けた大作は地下室でかびが生え、取り戻した画家自身が切り分けた","en":{"title":"Luncheon on the Grass (centre)","artist":"Claude Monet","year":"1865–1866","fact":"Left as security for rent, the huge canvas grew mould in a cellar, so Monet cut it up himself."},"w":561,"h":640,"src":"img/monet-dejeuner.jpg","thumb":"img/t/monet-dejeuner.jpg"},{"id":"card-players","title":"カード遊びをする人々","artist":"ポール・セザンヌ","year":"1890〜1892年","fact":"同じ主題で5点が描かれ、そのうち1点は2011年に史上最高額級で売買された","en":{"title":"The Card Players","artist":"Paul Cézanne","year":"1890–1892","fact":"Cézanne painted five versions; one sold in 2011 for one of the highest prices ever."},"w":640,"h":510,"src":"img/card-players.jpg","thumb":"img/t/card-players.jpg"}];
+// 難易度ごとの短冊の数。難易度ごとにステージ1から順に開いていく
+const LEVELS = [1, 2, 3];
+const LEVEL_STRIPS = { 1: 8, 2: 12, 3: 16 };
+const stripsFor = (lv) => LEVEL_STRIPS[lv];
+// Lv.2 と Lv.3 は、ひとつ前の難易度で★をこれだけ集めると開く（1難易度の★は最大120。★3で15枚ほど）
+const UNLOCK_STARS = { 2: 60, 3: 60 };
+
+const $ = (id) => document.getElementById(id);
+const board = $('board');
+const yt = typeof ytgame !== 'undefined' ? ytgame : null;   // 手元で開いたときなど SDK がなければ null
+let paused = false, audioOn = true;
+
+// ---------- 表示の言葉（画面の文字はできるだけ少なく。SDK の getLanguage が ja なら日本語、それ以外は英語） ----------
+let LANG = 'en';
+const TEXT = {
+  ja: {
+    title: '短冊パズル', play: 'あそぶ', map: 'ステージ', home: 'ホーム', back: 'ステージ', shuffle: 'やりなおし', peek: 'お手本',
+    stars: (a, b) => `★ ${a} / ${b}`, stage: (n) => `ステージ ${n}`,
+    moves: (m, g) => `${m}手 / 目標 ${g}`,
+    hint: 'ドラッグで並べかえ',
+    fact: '豆知識', again: 'もう一度', toMap: 'ステージ', next: 'つぎへ',
+    levelDone: (lv) => `Lv.${lv} コンプリート！`,
+    levelOpened: (lv) => `Lv.${lv} が開きました！`,
+    needStars: (prev, n) => `Lv.${prev} で ★${n} 集めると開きます`,
+    allDone: '全レベル・全ステージをそろえました。これで全部です！',
+    mapAllDone: '全ステージ コンプリート！',
+    pops: ['ナイス！', 'ぴったり！', 'いいね！'], combo: (k) => `${k}つ同時！`, streak: (k) => `${k}連続！`,
+  },
+  en: {
+    title: 'Strip Puzzle', play: 'Play', map: 'Stages', home: 'Home', back: 'Stages', shuffle: 'Shuffle', peek: 'Peek',
+    stars: (a, b) => `★ ${a} / ${b}`, stage: (n) => `Stage ${n}`,
+    moves: (m, g) => `${m} / goal ${g}`,
+    hint: 'Drag to rearrange',
+    fact: 'Fun fact', again: 'Again', toMap: 'Stages', next: 'Next',
+    levelDone: (lv) => `Level ${lv} complete!`,
+    levelOpened: (lv) => `Level ${lv} unlocked!`,
+    needStars: (prev, n) => `Collect ${n}★ in Lv.${prev} to unlock`,
+    allDone: "You've completed every stage in every level. That's all of them!",
+    mapAllDone: 'Every stage complete!',
+    pops: ['Nice!', 'Perfect fit!', 'Great!'], combo: (k) => k === 2 ? 'Double!' : k === 3 ? 'Triple!' : `${k}× combo!`, streak: (k) => `${k} in a row!`,
+  },
+};
+const T = () => TEXT[LANG];
+const names = (p) => (LANG === 'ja' ? p : p.en);
+
+// ---------- 進み具合（SDK のクラウドセーブだけを使う。SDK がなければ保存しない） ----------
+// lv: { "1": { "<絵のid>": { s: 星の数(1〜3), b: 最少手数 } }, "2": {…}, "3": {…} }、last: 最後に遊んだ難易度
+const save = { v: 3, lv: { 1: {}, 2: {}, 3: {} }, last: 1, theme: 'dark' };
+let saveLoaded = false;
+async function loadSave() {
+  if (!yt) return;
+  let raw;
+  try { raw = await yt.game.loadData(); saveLoaded = true; } catch (e) { return; }
+  try {
+    const d = raw ? JSON.parse(raw) : null;
+    if (d && d.v === 3 && d.lv && typeof d.lv === 'object') {
+      for (const lv of LEVELS) {
+        const src = d.lv[lv];
+        if (!src || typeof src !== 'object') continue;
+        for (const [id, r] of Object.entries(src)) {
+          if (!PAINTINGS.some((p) => p.id === id) || !r) continue;
+          const s = r.s, b = r.b;
+          if (Number.isInteger(s) && s >= 1 && s <= 3 && Number.isInteger(b) && b >= 0) save.lv[lv][id] = { s, b };
+        }
+      }
+      if (LEVELS.includes(d.last)) save.last = d.last;
+      if (d.theme === 'dark' || d.theme === 'light') save.theme = d.theme;
+    }
+  } catch (e) {} // 読めないデータ・前の形式は捨てて最初から
+}
+let saving = Promise.resolve();
+function persist() {
+  if (!yt) return;
+  saving = saving.then(async () => {
+    if (!saveLoaded) await loadSave();
+    if (!saveLoaded) return;
+    try { await yt.game.saveData(JSON.stringify(save)); } catch (e) {}
+  });
+}
+const rec = (i, lv) => save.lv[lv][PAINTINGS[i].id];
+const clearedCount = (lv) => PAINTINGS.filter((p) => save.lv[lv][p.id]).length;
+const clearedAll = () => LEVELS.reduce((a, lv) => a + clearedCount(lv), 0);
+const starTotal = (lv) => PAINTINGS.reduce((a, p) => a + (save.lv[lv][p.id]?.s || 0), 0);
+// 開いているステージ: 1つ目と、前のステージをそろえたもの（難易度ごと）
+const unlocked = (i, lv) => levelOpen(lv) && (i === 0 || !!rec(i - 1, lv) || !!rec(i, lv));
+// 難易度が開いているか: Lv.1 は最初から。Lv.2・Lv.3 はひとつ前の難易度の★で開く
+const levelOpen = (lv) => lv === 1 || starTotal(lv - 1) >= UNLOCK_STARS[lv];
+const openLevels = () => LEVELS.filter(levelOpen);
+// つぎに遊ぶステージ: 指定の難易度でまだそろえていない最初のもの。全部そろえていたら、つぎの難易度から探す
+function nextStage(prefer = save.last) {
+  const order = [prefer, ...LEVELS.filter((lv) => lv > prefer), ...LEVELS.filter((lv) => lv < prefer)].filter(levelOpen);
+  for (const lv of order) {
+    const i = PAINTINGS.findIndex((p) => !save.lv[lv][p.id]);
+    if (i >= 0) return { i, lv };
+  }
+  return null;
+}
+
+// ---------- 音（WebAudio で合成） ----------
+let ac = null, master = null, noiseBuf = null;
+function audio() {
+  // YouTube 側で音がオフのときと一時停止中は、AudioContext を作らず何も鳴らさない
+  if (!audioOn || paused) return null;
+  if (ac && ac.state === 'closed') ac = null;
+  if (!ac) {
+    const AC = window.AudioContext || window.webkitAudioContext;
+    if (!AC) return null;
+    ac = new AC();
+    const comp = ac.createDynamicsCompressor();
+    comp.connect(ac.destination);
+    master = ac.createGain(); master.gain.value = 0.9; master.connect(comp);
+    noiseBuf = ac.createBuffer(1, Math.floor(ac.sampleRate * 0.05), ac.sampleRate);
+    const d = noiseBuf.getChannelData(0);
+    for (let i = 0; i < d.length; i++) d[i] = (Math.random() * 2 - 1) * (1 - i / d.length);
+  }
+  if (ac.state !== 'running') ac.resume();
+  return ac;
+}
+['pointerup', 'touchend', 'click'].forEach((t) => document.addEventListener(t, () => { try { audio(); } catch (e) {} }, { passive: true }));
+function tone(freq, dur, type = 'triangle', vol = 0.12, delay = 0, slideTo = 0) {
+  try {
+    const a = audio();
+    if (!a) return;
+    const t = a.currentTime + delay;
+    const o = a.createOscillator(), g = a.createGain();
+    o.type = type; o.frequency.setValueAtTime(freq, t);
+    if (slideTo) o.frequency.exponentialRampToValueAtTime(slideTo, t + dur * 0.7);
+    g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(vol, t + 0.006);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+    o.connect(g).connect(master); o.start(t); o.stop(t + dur + 0.02);
+  } catch (e) {}
+}
+// 鐘のような音（基音＋高い倍音）
+const bell = (f, vol = 0.1, delay = 0, dur = 0.6) => { tone(f, dur, 'sine', vol, delay); tone(f * 2.01, dur * 0.6, 'sine', vol * 0.35, delay); tone(f * 3.98, dur * 0.3, 'sine', vol * 0.12, delay); };
+// 紙を弾くような短い音
+function paperTick(pos) {
+  try {
+    const a = audio();
+    if (!a) return;
+    const t = a.currentTime;
+    const s = a.createBufferSource(), f = a.createBiquadFilter(), g = a.createGain();
+    s.buffer = noiseBuf; f.type = 'bandpass'; f.frequency.value = 2200 + pos * 90; f.Q.value = 2.5;
+    g.gain.value = 0.35; s.connect(f).connect(g).connect(master); s.start(t);
+  } catch (e) {}
+}
+// つながったときの音。ペンタトニックで、そろってくるほど高くなる
+const PENTA = [523, 587, 659, 784, 880, 1047, 1175, 1319, 1568, 1760, 2093, 2349, 2637];
+const sfx = {
+  lift: () => tone(380, 0.09, 'sine', 0.1, 0, 640),
+  drop: () => tone(200, 0.08, 'sine', 0.09, 0, 140),
+  swap: (pos) => paperTick(pos),
+  join: (progress, k = 1) => {
+    const base = Math.min(PENTA.length - 1, Math.round(progress * (PENTA.length - 4)));
+    for (let j = 0; j < k; j++) bell(PENTA[Math.min(PENTA.length - 1, base + j)], 0.11, j * 0.07);
+    if (k >= 2) [0, 1, 2].forEach((j) => tone(PENTA[Math.min(PENTA.length - 1, base + 3 + j)] * 2, 0.12, 'sine', 0.04, 0.18 + j * 0.05));
+  },
+  // ボタンを押したときの音。どの操作にも必ず何か鳴る
+  tap: () => { pop(1150, 560, 0.2); tone(1760, 0.05, 'triangle', 0.05, 0.01); tick(0.12, 3800); },
+  go: () => { pop(1150, 560, 0.2); tick(0.12, 3800); tone(784, 0.12, 'triangle', 0.1, 0.03); tone(1175, 0.2, 'triangle', 0.1, 0.09); bell(2349, 0.04, 0.1, 0.3); },
+  back: () => { pop(900, 420, 0.18); tick(0.1, 3000); tone(988, 0.1, 'triangle', 0.08, 0.02); tone(659, 0.16, 'triangle', 0.08, 0.08); },
+  tab: (lv) => { pop(1150, 560, 0.2); tick(0.12, 3800); [0, 1, 2].slice(0, lv).forEach((j) => tone([784, 988, 1175][j], 0.14, 'triangle', 0.09, 0.03 + j * 0.05)); },
+  locked: () => { tone(220, 0.09, 'square', 0.05); tone(185, 0.12, 'square', 0.05, 0.11); tick(0.08, 900); },
+  peekOn: () => { tone(520, 0.22, 'sine', 0.09, 0, 1040); bell(1568, 0.05, 0.12, 0.4); },
+  peekOff: () => tone(900, 0.14, 'sine', 0.07, 0, 450),
+  fact: (on) => { pop(1150, 560, 0.18); on ? [1047, 1319, 1568].forEach((f, j) => bell(f, 0.06, j * 0.05, 0.4)) : tone(1047, 0.12, 'triangle', 0.07, 0.02, 700); },
+  shuffle: () => { pop(1000, 500, 0.16); for (let j = 0; j < 7; j++) setTimeout(() => paperTick(4 + j * 3), j * 35); },
+  close: () => { pop(800, 380, 0.16); tone(700, 0.12, 'triangle', 0.07, 0.02, 420); },
+  reopen: () => { pop(900, 600, 0.16); bell(1319, 0.06, 0.03, 0.4); },
+  win: () => {
+    const seq = [523, 659, 784, 1047, 1319];
+    seq.forEach((f, i) => { tone(f, 0.35, 'triangle', 0.09, 0.15 + i * 0.09); tone(f / 2, 0.35, 'sine', 0.05, 0.15 + i * 0.09); });
+    [523, 659, 784, 1047].forEach((f) => tone(f, 1.4, 'triangle', 0.06, 0.65));
+    tone(131, 1.4, 'sine', 0.12, 0.65);
+  },
+  star: (i) => bell([1047, 1319, 1568][i], 0.13, 0, 0.8),
+  // ★3つのとき、3つめの★のあとに鳴る「ダラララララン！」: スネアのロール＋駆け上がる音階 → シンバル＋ドン＋大きな和音
+  triple: () => {
+    const roll = 14, step = 0.042;
+    for (let k = 0; k < roll; k++) {
+      const v = 0.06 + 0.2 * (k / roll);
+      snare(k * step, v);
+      tone([523, 587, 659, 784, 880, 1047, 1175, 1319, 1568, 1760, 2093, 2349, 2637, 3136][k], 0.09, 'square', 0.03 + 0.03 * (k / roll), k * step);
+    }
+    const hit = roll * step + 0.02;
+    crash(hit); kick(hit); kick(hit + 0.09);
+    [262, 523, 659, 784, 1047, 1319].forEach((f) => { tone(f, 1.6, 'sawtooth', 0.03, hit); tone(f, 1.8, 'triangle', 0.07, hit); });
+    tone(131, 1.8, 'sine', 0.16, hit);
+    [3136, 3520, 4186, 4699, 5274].forEach((f, j) => bell(f, 0.05, hit + 0.08 + j * 0.06, 0.5));
+  },
+  unlock: () => { tone(440, 0.35, 'sine', 0.07, 0, 1320); bell(1760, 0.08, 0.3); },
+  milestone: () => [784, 988, 1175, 1568].forEach((f, i) => bell(f, 0.09, i * 0.1)),
+  // 「つぎへ」: 下からせり上がるシュワッという音＋ドンという打音＋駆け上がる和音＋きらきら
+  next: () => {
+    whoosh(0.32);
+    kick(0.3);
+    const up = [523, 659, 784, 1047, 1319, 1568];
+    up.forEach((f, i) => { tone(f, 0.16, 'square', 0.035, i * 0.045); tone(f, 0.22, 'triangle', 0.08, i * 0.045); });
+    [1047, 1319, 1568, 2093].forEach((f) => tone(f, 0.7, 'triangle', 0.05, 0.3));
+    tone(262, 0.6, 'sawtooth', 0.04, 0.3, 523);
+    [2637, 3136, 3520, 4186, 3136, 4699].forEach((f, i) => bell(f, 0.045, 0.34 + i * 0.05, 0.35));
+  },
+};
+// 白いノイズを帯域フィルターで下から上へ動かす（シュワッ）
+function whoosh(dur) {
+  try {
+    const a = audio();
+    if (!a) return;
+    const t = a.currentTime, n = Math.floor(a.sampleRate * dur);
+    const buf = a.createBuffer(1, n, a.sampleRate), d = buf.getChannelData(0);
+    for (let i = 0; i < n; i++) d[i] = Math.random() * 2 - 1;
+    const s = a.createBufferSource(), f = a.createBiquadFilter(), g = a.createGain();
+    s.buffer = buf; f.type = 'bandpass'; f.Q.value = 1.2;
+    f.frequency.setValueAtTime(300, t); f.frequency.exponentialRampToValueAtTime(7000, t + dur);
+    g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(0.22, t + dur * 0.8); g.gain.linearRampToValueAtTime(0, t + dur);
+    s.connect(f).connect(g).connect(master); s.start(t); s.stop(t + dur + 0.02);
+  } catch (e) {}
+}
+// ボタンのポンという音: 高いところから短く下がる
+function pop(f1, f2, vol) { tone(f1, 0.07, 'sine', vol, 0, f2); }
+// ノイズを使う音（長さ・帯域を指定）
+function noise(delay, dur, vol, type, freq, q = 1) {
+  try {
+    const a = audio();
+    if (!a) return;
+    const t = a.currentTime + delay, n = Math.max(1, Math.floor(a.sampleRate * dur));
+    const buf = a.createBuffer(1, n, a.sampleRate), d = buf.getChannelData(0);
+    for (let i = 0; i < n; i++) d[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / n, 2);
+    const s = a.createBufferSource(), f = a.createBiquadFilter(), g = a.createGain();
+    s.buffer = buf; f.type = type; f.frequency.value = freq; f.Q.value = q; g.gain.value = vol;
+    s.connect(f).connect(g).connect(master); s.start(t); s.stop(t + dur + 0.02);
+  } catch (e) {}
+}
+const tick = (vol, freq) => noise(0, 0.025, vol, 'bandpass', freq, 2);
+const snare = (delay, vol) => { noise(delay, 0.07, vol, 'bandpass', 2600, 0.8); tone(210, 0.05, 'triangle', vol * 0.4, delay, 160); };
+const crash = (delay) => noise(delay, 1.6, 0.32, 'highpass', 4500, 0.7);
+// 低いドン
+function kick(delay) { tone(150, 0.35, 'sine', 0.35, delay, 45); }
+// 一時停止・音オフ: 予約済みの音が再開後に鳴らないよう、AudioContext を閉じて次に作り直す
+function stopAudio() {
+  const old = ac, m = master;
+  ac = null; master = null;
+  if (old && m) { try { const t = old.currentTime; m.gain.cancelScheduledValues(t); m.gain.setValueAtTime(m.gain.value, t); m.gain.linearRampToValueAtTime(0, t + 0.04); } catch (e) {} }
+  if (old) setTimeout(() => { Promise.resolve().then(() => old.close()).catch(() => {}); }, 60);
+}
+
+// ---------- 画面の切り替え ----------
+function show(id) {
+  ['home', 'map', 'play'].forEach((s) => $(s).classList.toggle('on', s === id));
+  $('themeBtn').classList.toggle('on', id !== 'play');
+  if (id !== 'play') { closeClear(); clearBoard(); }
+}
+
+// ---------- 背景（暗い・明るいの2つから選ぶ。選んだ方はセーブに残す） ----------
+const SUN_SVG = '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="4.5"/><path d="M11 1h2v4h-2zM11 19h2v4h-2zM1 11h4v2H1zM19 11h4v2h-4zM4.2 5.6l1.4-1.4 2.8 2.8-1.4 1.4zM15.6 17l1.4-1.4 2.8 2.8-1.4 1.4zM4.2 18.4l2.8-2.8 1.4 1.4-2.8 2.8zM15.6 7l2.8-2.8 1.4 1.4-2.8 2.8z"/></svg>';
+const MOON_SVG = '<svg viewBox="0 0 24 24"><path d="M14.5 2.5a9.5 9.5 0 1 0 7 15.9A8 8 0 0 1 14.5 2.5z"/></svg>';
+function applyTheme() {
+  document.documentElement.dataset.theme = save.theme;
+  // 押すと切り替わる先の絵を出す（暗いときは太陽、明るいときは月）
+  $('themeBtn').innerHTML = save.theme === 'dark' ? SUN_SVG : MOON_SVG;
+}
+$('themeBtn').onclick = () => { sfx.tap(); save.theme = save.theme === 'dark' ? 'light' : 'dark'; applyTheme(); persist(); };
+applyTheme();
+
+// ---------- ホーム ----------
+function buildHome() {
+  const t = T();
+  $('homeTitle').textContent = t.title;
+  $('mapBtn').textContent = t.map;
+  $('playBtn').textContent = t.play;
+  const nx = nextStage();
+  $('homeHero').style.backgroundImage = `url(${PAINTINGS[nx ? nx.i : 0].src})`;
+  $('homeTotal').textContent = t.stars(LEVELS.reduce((a, lv) => a + starTotal(lv), 0), PAINTINGS.length * 3 * LEVELS.length);
+}
+$('playBtn').onclick = () => { sfx.go(); const nx = nextStage(); nx ? start(nx.i, nx.lv) : openMap(save.last); };
+$('mapBtn').onclick = () => { sfx.tap(); openMap(); };
+
+// ---------- ステージ一覧（いちばん上で難易度を選ぶ） ----------
+let mapLv = 1;
+let justUnlocked = null;   // 完成で開いたステージ（一覧に出たとき、開く演出をする）
+let justOpenedLv = 0;      // 完成で開いた難易度（タブに開く演出をする）
+const LOCK_SVG = '<svg viewBox="0 0 11 12" aria-hidden="true"><path d="M2.5 5V3.5a3 3 0 0 1 6 0V5h.5a1 1 0 0 1 1 1v5a1 1 0 0 1-1 1H2a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1zm1.5 0h3V3.5a1.5 1.5 0 0 0-3 0z"/></svg>';
+function openMap(lv) {
+  mapLv = lv || save.last;
+  if (!levelOpen(mapLv)) mapLv = Math.max(...openLevels().filter((l) => l <= mapLv));
+  show('map');
+  buildMap();
+}
+function buildTabs() {
+  const t = T(), tabs = $('tabs');
+  tabs.innerHTML = '';
+  LEVELS.forEach((lv) => {
+    const b = document.createElement('button');
+    const open = levelOpen(lv), st = starTotal(lv), max = PAINTINGS.length * 3;
+    b.dataset.lv = lv;
+    b.className = (open ? '' : 'locked') + (lv === mapLv ? ' on' : '') + (lv === justOpenedLv ? ' opening' : '');
+    b.innerHTML = open
+      ? `<span class="lv">Lv.${lv}</span><span class="st">★ ${st}<small> / ${max}</small></span><span class="bar2"><i style="width:${(st / max) * 100}%"></i></span>`
+      : `<span class="lv">Lv.${lv}</span><span class="st">${LOCK_SVG}★ ${UNLOCK_STARS[lv]}</span><span class="bar2"><i style="width:${Math.min(1, starTotal(lv - 1) / UNLOCK_STARS[lv]) * 100}%"></i></span>`;
+    b.setAttribute('aria-label', open ? `Lv.${lv} ★ ${st} / ${max}` : `Lv.${lv} ${t.needStars(lv - 1, UNLOCK_STARS[lv])}`);
+    b.onclick = () => {
+      if (!open) { sfx.locked(); toast(t.needStars(lv - 1, UNLOCK_STARS[lv])); return; }
+      sfx.tab(lv); mapLv = lv; buildMap();
+    };
+    tabs.appendChild(b);
+  });
+  if (justOpenedLv) { setTimeout(sfx.unlock, 200); justOpenedLv = 0; }
+}
+function buildMap() {
+  const t = T();
+  $('mapBack').textContent = t.home;
+  buildTabs();
+  $('mapMsg').textContent = clearedAll() === PAINTINGS.length * LEVELS.length ? t.mapAllDone : '';
+  const grid = $('grid');
+  grid.innerHTML = '';
+  PAINTINGS.forEach((p, i) => {
+    const b = document.createElement('button');
+    const r = rec(i, mapLv), open = unlocked(i, mapLv);
+    const isNext = open && !r;
+    b.className = 'card' + (open ? '' : ' locked') + (isNext ? ' next' : '');
+    if (isNext && justUnlocked && justUnlocked.i === i && justUnlocked.lv === mapLv) { b.classList.add('unlocking'); justUnlocked = null; setTimeout(sfx.unlock, 200); }
+    const mark = r ? `<span class="stars" aria-label="★${r.s}">${'<b>★</b>'.repeat(r.s)}${'<s>☆</s>'.repeat(3 - r.s)}</span>`
+      : open ? '<span class="badge">NEW</span>' : '';
+    b.innerHTML = `<div class="top"><span class="no">${i + 1}</span>${mark || LOCK_SVG}</div><div class="pic"><i style="background-image:url(${p.thumb || p.src})"></i></div>`;
+    b.setAttribute('aria-label', open ? `${t.stage(i + 1)} ${names(p).title}` : t.stage(i + 1));
+    b.onclick = open ? () => { sfx.go(); start(i, mapLv); } : () => sfx.locked();
+    grid.appendChild(b);
+  });
+  const nextCard = grid.querySelector('.card.next');
+  if (nextCard) nextCard.scrollIntoView?.({ block: 'nearest' });
+}
+$('mapBack').onclick = () => { sfx.back(); show('home'); buildHome(); };
+
+// ---------- 盤面 ----------
+let cur = null;           // { i, lv, p, n }
+let order = [];           // order[位置] = 短冊の元の番号
+let stripEls = [];        // stripEls[元の番号] = 要素
+let jitter = [];          // 短冊ごとの縦ずれ（つながった塊は左端の短冊の値にそろう）
+let slotW = 0, boardW = 0, boardH = 0;
+let moves = 0, goal = 0, solved = false, streak = 0, firstHint = false;
+
+function layout() {
+  if (!cur) return;
+  const stage = $('stage').getBoundingClientRect();
+  // 額縁の分（約10px）と縦ずれの分だけ余白を取っておく
+  const maxW = stage.width - 24, maxH = stage.height * 0.88 - 20;
+  const ratio = cur.p.w / cur.p.h;
+  boardW = Math.max(40, Math.min(maxW, maxH * ratio));
+  boardH = boardW / ratio;
+  board.style.width = boardW + 'px';
+  board.style.height = boardH + 'px';
+  slotW = boardW / cur.n;
+  stripEls.forEach((el, id) => {
+    el.style.width = slotW + 'px';
+    el.style.backgroundSize = `${boardW}px ${boardH}px`;
+    el.style.backgroundPosition = `${-id * slotW}px 0`;
+  });
+  board.classList.add('instant');
+  placeAll();
+  board.offsetWidth;
+  board.classList.remove('instant');
+  $('peek').style.backgroundImage = `url(${cur.p.src})`;
+}
+
+const gapPx = () => Math.max(1.5, Math.min(4, slotW * 0.08));
+const joinedAt = (pos) => pos + 1 < order.length && order[pos + 1] === order[pos] + 1;   // pos と pos+1 がつながっている
+const joinedCount = () => { let c = 0; for (let p = 0; p + 1 < order.length; p++) if (joinedAt(p)) c++; return c; };
+// pos を含む、つながった塊の左端と右端の位置
+function groupAt(pos) { let a = pos, b = pos; while (a > 0 && joinedAt(a - 1)) a--; while (joinedAt(b)) b++; return [a, b]; }
+
+// 短冊の見た目の位置。つながっている側は隙間を閉じ、塊の縦ずれをそろえる
+function place(pos, dragX = null) {
+  const id = order[pos], el = stripEls[id];
+  const g = solved ? 0 : gapPx();
+  const gl = solved || (pos > 0 && joinedAt(pos - 1)) ? -0.5 : g / 2;
+  const gr = solved || joinedAt(pos) ? -0.5 : g / 2;
+  const x = dragX ?? pos * slotW;
+  const y = solved ? 0 : jitter[order[groupAt(pos)[0]]] * boardH;
+  const w = slotW - gl - gr;
+  el.style.transform = `translate(${x + gl}px, ${y}px) scaleX(${w / slotW})`;
+}
+function placeAll() { order.forEach((_, pos) => place(pos)); }
+
+function lis(a) {
+  const tails = [];
+  for (const v of a) { let lo = 0, hi = tails.length; while (lo < hi) { const m = (lo + hi) >> 1; if (tails[m] < v) lo = m + 1; else hi = m; } tails[lo] = v; }
+  return tails.length;
+}
+// 混ぜ方: 最初からつながっている組は1つも作らない。元の場所に残る短冊は2割まで
+function shuffled(n) {
+  for (;;) {
+    const a = [...Array(n).keys()];
+    for (let i = n - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; }
+    let joins = 0; for (let i = 0; i + 1 < n; i++) if (a[i + 1] === a[i] + 1) joins++;
+    if (joins) continue;
+    if (a.filter((v, i) => v === i).length <= Math.floor(n * 0.2)) return a;
+  }
+}
+// 星: 目標（＝1本ずつ動かしたときの最少手数）＋本数の1/4 まで★3、＋本数の1/2 まで★2。つながった塊ごと動かせるので、目標より少なくもできる
+function starsFor(m, g, n) { return m <= g + Math.ceil(n / 2) ? 3 : m <= g + n ? 2 : 1; }
+
+// 絵は別ファイルなので、つぎに遊びそうな絵を先に読み込んでおく
+const warmed = new Set();
+function warm(i) {
+  const p = PAINTINGS[i];
+  if (!p || warmed.has(i) || typeof Image === 'undefined') return;
+  warmed.add(i);
+  const im = new Image(); im.decoding = 'async'; im.src = p.src;
+}
+function start(i, lv = 1) {
+  cur = { i, lv, p: PAINTINGS[i], n: stripsFor(lv) };
+  warm(i); warm(i + 1);
+  save.last = lv;
+  show('play');
+  $('stageName').textContent = names(cur.p).title;
+  reset();
+}
+function clearBoard() { stripEls.forEach((el) => el.remove()); stripEls = []; board.querySelectorAll('.seam, .spark').forEach((e) => e.remove()); }
+function reset() {
+  clearBoard();
+  closeClear();
+  solved = false; moves = 0; streak = 0;
+  $('shine').classList.remove('run');
+  order = shuffled(cur.n);
+  goal = cur.n - lis(order);
+  jitter = Array.from({ length: cur.n }, () => (Math.random() - 0.5) * 0.07);
+  stripEls = Array.from({ length: cur.n }, (_, id) => {
+    const el = document.createElement('div');
+    el.className = 'strip';
+    el.style.backgroundImage = `url(${cur.p.src})`;
+    el.dataset.id = id;
+    board.insertBefore(el, $('peek'));
+    return el;
+  });
+  updateHud(false);
+  // はじめて遊ぶ人にだけ、動かし方を出す（最初に動かすと消える）
+  firstHint = clearedAll() === 0 && cur.i === 0 && cur.lv === 1;
+  $('hint').textContent = T().hint;
+  $('hint').classList.toggle('on', firstHint);
+  layout();
+}
+function updateHud(bump) {
+  $('moveCount').textContent = T().moves(moves, goal);
+  $('prog').firstElementChild.style.width = `${cur.n > 1 ? (joinedCount() / (cur.n - 1)) * 100 : 100}%`;
+  if (bump) { const pr = $('prog'); pr.classList.remove('bump'); pr.offsetWidth; pr.classList.add('bump'); }
+}
+
+// ---------- つながったときの演出 ----------
+function celebrateSeams(newPairs) {
+  newPairs.forEach((pos, j) => {
+    const x = (pos + 1) * slotW;
+    const s = document.createElement('div');
+    s.className = 'seam'; s.style.left = x + 'px'; s.style.animationDelay = j * 0.07 + 's';
+    board.appendChild(s);
+    setTimeout(() => s.remove(), 900);
+    for (let k = 0; k < 7; k++) {
+      const sp = document.createElement('div');
+      sp.className = 'spark';
+      sp.style.left = x + 'px';
+      sp.style.top = (0.15 + Math.random() * 0.7) * boardH + 'px';
+      const ang = Math.random() * Math.PI * 2, d = 20 + Math.random() * 30;
+      sp.style.setProperty('--dx', Math.cos(ang) * d + 'px');
+      sp.style.setProperty('--dy', Math.sin(ang) * d + 'px');
+      board.appendChild(sp);
+      setTimeout(() => sp.remove(), 800);
+    }
+    [order[pos], order[pos + 1]].forEach((id) => { const el = stripEls[id]; el.classList.remove('glow'); el.offsetWidth; el.classList.add('glow'); });
+  });
+}
+function popText(text, big = false) {
+  const p = $('pop');
+  p.textContent = text;
+  p.classList.remove('run', 'big'); p.offsetWidth;
+  p.classList.toggle('big', big);
+  p.classList.add('run');
+}
+
+// ---------- ドラッグ（つながった塊ごと持ち上げ、となりの塊の半分を越えたら入れ替える） ----------
+let drag = null;
+board.addEventListener('pointerdown', (e) => {
+  const el = e.target.closest('.strip');
+  if (!el || solved || paused || drag) return;
+  audio();
+  const pos = order.indexOf(+el.dataset.id);
+  const [a, b] = groupAt(pos);
+  const left = board.getBoundingClientRect().left;
+  drag = { pointer: e.pointerId, a, b, startA: a, offset: e.clientX - left - a * slotW, ids: order.slice(a, b + 1),
+    before: new Set(order.filter((_, p) => joinedAt(p))) };
+  drag.ids.forEach((id) => stripEls[id].classList.add('lifted'));
+  board.setPointerCapture?.(e.pointerId);
+  sfx.lift();
+});
+board.addEventListener('pointermove', (e) => {
+  if (!drag || e.pointerId !== drag.pointer) return;
+  const left = board.getBoundingClientRect().left;
+  const k = drag.b - drag.a + 1;
+  let x = e.clientX - left - drag.offset;
+  x = Math.max(0, Math.min(boardW - k * slotW, x));
+  for (;;) {
+    if (drag.b + 1 < order.length) {
+      // 右どなりの塊。その塊の大きさだけ入れ替わる
+      let c = drag.b + 1; while (c + 1 < order.length && order[c + 1] === order[c] + 1) c++;
+      const m = c - drag.b;
+      if (x - drag.a * slotW > m * slotW / 2) {
+        const other = order.slice(drag.b + 1, c + 1);
+        order.splice(drag.a, k + m, ...other, ...drag.ids);
+        for (let p = drag.a; p < drag.a + m; p++) place(p);
+        drag.a += m; drag.b += m;
+        sfx.swap(drag.a);
+        continue;
+      }
+    }
+    if (drag.a > 0) {
+      let d = drag.a - 1; while (d > 0 && order[d] === order[d - 1] + 1) d--;
+      const m = drag.a - d;
+      if (drag.a * slotW - x > m * slotW / 2) {
+        const other = order.slice(d, drag.a);
+        order.splice(d, k + m, ...drag.ids, ...other);
+        for (let p = drag.b - m + 1; p <= drag.b; p++) place(p);
+        drag.a -= m; drag.b -= m;
+        sfx.swap(drag.a);
+        continue;
+      }
+    }
+    break;
+  }
+  for (let j = 0; j < k; j++) place(drag.a + j, x + j * slotW);
+});
+function endDrag(e, silent = false) {
+  if (!drag || e.pointerId !== drag.pointer) return;
+  const d = drag;
+  drag = null;
+  d.ids.forEach((id) => stripEls[id].classList.remove('lifted'));
+  placeAll();
+  if (d.a === d.startA) { if (!silent) sfx.drop(); return; }
+  moves++;
+  if (firstHint) { firstHint = false; $('hint').classList.remove('on'); }
+  // 新しくつながった継ぎ目（組は左の短冊の番号で覚える。塊ごと動かすので、つながりが切れることはない）
+  const now = [];
+  for (let p = 0; p + 1 < order.length; p++) if (joinedAt(p)) now.push(p);
+  const fresh = now.filter((p) => !d.before.has(order[p]));
+  const gained = fresh.length;
+  if (gained > 0 && !silent) {
+    streak++;
+    sfx.join(now.length / (order.length - 1), gained);
+    celebrateSeams(fresh);
+    if (now.length < order.length - 1) {
+      const t = T();
+      if (gained >= 2) popText(t.combo(gained), true);
+      else if (streak >= 3) popText(t.streak(streak), streak >= 5);
+      else popText(t.pops[Math.floor(Math.random() * t.pops.length)]);
+    }
+  } else {
+    streak = 0;
+    if (!silent) sfx.drop();
+  }
+  updateHud(gained > 0);
+  if (order.every((v, i) => v === i)) win();
+}
+board.addEventListener('pointerup', (e) => endDrag(e));
+board.addEventListener('pointercancel', (e) => endDrag(e));
+// 完成後に盤面を押すと、閉じた結果カードをまた出す
+board.addEventListener('click', () => { if (solved && $('clear').style.display !== 'flex') { sfx.reopen(); openClear(); } });
+
+// ---------- 完成 ----------
+let lastResult = null;
+function win() {
+  solved = true;
+  stripEls.forEach((el) => el.classList.add('done'));
+  placeAll();
+  $('shine').classList.add('run');
+  $('hint').classList.remove('on');
+  sfx.win();
+  confetti();
+  const { i, lv } = cur;
+  const id = cur.p.id;
+  const prev = save.lv[lv][id];
+  const firstClear = !prev;
+  const stars = starsFor(moves, goal, cur.n);
+  const openBefore = openLevels();
+  save.lv[lv][id] = { s: Math.max(stars, prev?.s || 0), b: Math.min(moves, prev?.b ?? Infinity) };
+  save.last = lv;
+  persist();
+  const opened = openLevels().find((l) => !openBefore.includes(l)) || 0;
+  if (opened) justOpenedLv = opened;
+  lastResult = { stars, firstClear, i, lv, opened };
+  if (firstClear && i + 1 < PAINTINGS.length) justUnlocked = { i: i + 1, lv };
+  openClear();
+  // 5枚ごとの区切り（その難易度で初めてそろえたとき）
+  const c = clearedCount(lv);
+  if (firstClear && c % 5 === 0 && c < PAINTINGS.length) {
+    setTimeout(() => { toast(`Lv.${lv}  ${c} / ${PAINTINGS.length}`); sfx.milestone(); }, 3000);
+  }
+}
+function openClear() {
+  if (!lastResult) return;
+  const t = T(), r = lastResult, p = PAINTINGS[r.i], nm = names(p);
+  $('clearWork').innerHTML = `${nm.title}<small>${nm.artist}</small>`;
+  // 豆知識はボタンを押したときだけ出す
+  $('factBtn').textContent = t.fact;
+  $('clearFact').textContent = nm.fact || p.fact || '';
+  $('clearFact').classList.remove('on');
+  $('factBtn').style.display = $('clearFact').textContent ? '' : 'none';
+  // 星は1つずつ、音と一緒に出す
+  const st = $('bigStars').children;
+  [...st].forEach((s) => s.classList.remove('got'));
+  [...st].forEach((s, k) => { if (k < r.stars) setTimeout(() => { if (!solved) return; s.classList.add('got'); sfx.star(k); }, 1600 + k * 280); });
+  $('bigStars').classList.remove('triple');
+  if (r.stars === 3) setTimeout(() => { if (!solved) return; $('bigStars').classList.add('triple'); sfx.triple(); }, 1600 + 2 * 280 + 260);
+  // 難易度を全部そろえたとき・全部遊び切ったときだけ、短く伝える（続きがもうない、と分かるように）
+  let note = '';
+  if (r.firstClear && clearedCount(r.lv) === PAINTINGS.length) note = t.levelDone(r.lv);
+  if (r.firstClear && clearedAll() === PAINTINGS.length * LEVELS.length) note = t.allDone;
+  if (r.opened) note = [note, t.levelOpened(r.opened)].filter(Boolean).join('\n');
+  $('clearNote').textContent = note;
+  $('againBtn').textContent = t.again;
+  $('toMapBtn').textContent = t.toMap;
+  $('nextBtn').textContent = t.next;
+  $('nextBtn').style.display = followUp() ? '' : 'none';
+  $('clear').style.display = 'flex';
+  requestAnimationFrame(() => requestAnimationFrame(() => $('clear').classList.add('on')));
+}
+// 「つぎへ」で遊ぶステージ: 同じ難易度のつぎ。最後のステージなら、まだそろえていない最初のステージ
+function followUp() {
+  if (!lastResult) return null;
+  const { i, lv } = lastResult;
+  if (i + 1 < PAINTINGS.length) return { i: i + 1, lv };
+  return nextStage(lv);
+}
+function closeClear() { $('clear').classList.remove('on'); $('clear').style.display = 'none'; }
+$('factBtn').onclick = () => { sfx.fact($('clearFact').classList.toggle('on')); };
+$('againBtn').onclick = () => { sfx.shuffle(); reset(); };
+$('toMapBtn').onclick = () => { sfx.back(); openMap(cur.lv); };
+$('nextBtn').onclick = () => { sfx.next(); const nx = followUp(); if (nx) start(nx.i, nx.lv); };
+$('backBtn').onclick = () => { sfx.back(); openMap(cur.lv); };
+$('shuffleBtn').onclick = () => { sfx.shuffle(); reset(); };
+const peekOn = (e) => { e.preventDefault(); if (!solved) { $('peek').classList.add('on'); sfx.peekOn(); } };
+const peekOff = () => { if ($('peek').classList.contains('on')) { $('peek').classList.remove('on'); sfx.peekOff(); } };
+$('peekBtn').addEventListener('pointerdown', peekOn);
+['pointerup', 'pointerleave', 'pointercancel'].forEach((t) => $('peekBtn').addEventListener(t, peekOff));
+
+function toast(text) {
+  const el = $('toast');
+  el.textContent = text;
+  el.classList.add('on');
+  clearTimeout(toast.t);
+  toast.t = setTimeout(() => el.classList.remove('on'), 2600);
+}
+
+// ---------- 紙吹雪（canvas） ----------
+let fxParts = [], fxRun = false;
+function confetti() {
+  const c = $('fx');
+  c.width = innerWidth; c.height = innerHeight;
+  const colors = ['#ffb21e', '#f2994a', '#ff7a7a', '#7fc4b8', '#8fb4ff', '#b79cf0', '#ffd95a'];
+  for (let k = 0; k < 140; k++) {
+    fxParts.push({ x: c.width * (0.2 + Math.random() * 0.6), y: c.height * 0.45, vx: (Math.random() - 0.5) * 14, vy: -6 - Math.random() * 12,
+      r: Math.random() * Math.PI, vr: (Math.random() - 0.5) * 0.4, w: 5 + Math.random() * 6, h: 3 + Math.random() * 4,
+      col: colors[k % colors.length], life: 0 });
+  }
+  if (!fxRun) { fxRun = true; requestAnimationFrame(fxStep); }
+}
+function fxStep() {
+  const c = $('fx'), g = c.getContext && c.getContext('2d');
+  if (!g) { fxParts = []; fxRun = false; return; }
+  if (paused) { requestAnimationFrame(fxStep); return; }
+  g.clearRect(0, 0, c.width, c.height);
+  fxParts = fxParts.filter((p) => p.life < 150 && p.y < c.height + 20);
+  for (const p of fxParts) {
+    p.life++; p.vy += 0.35; p.vx *= 0.985; p.x += p.vx; p.y += p.vy; p.r += p.vr;
+    g.save(); g.translate(p.x, p.y); g.rotate(p.r); g.fillStyle = p.col; g.globalAlpha = Math.max(0, 1 - p.life / 150);
+    g.fillRect(-p.w / 2, -p.h / 2, p.w, p.h * Math.abs(Math.cos(p.r * 2))); g.restore();
+  }
+  if (fxParts.length) requestAnimationFrame(fxStep); else { g.clearRect(0, 0, c.width, c.height); fxRun = false; }
+}
+
+window.addEventListener('resize', layout);
+let lastStage = '';
+setInterval(() => {
+  if (!cur || drag || paused || !$('play').classList.contains('on')) return;
+  const r = $('stage').getBoundingClientRect();
+  const key = `${r.width | 0}x${r.height | 0}`;
+  if (key !== lastStage) { lastStage = key; layout(); }
+}, 500);
+
+// ---------- YouTube Playables ----------
+function pauseGame() {
+  if (paused) return;
+  paused = true;
+  if (drag) endDrag({ pointerId: drag.pointer }, true);
+  peekOff();
+  stopAudio();
+  document.body.classList.add('paused');
+  persist();
+}
+function resumeGame() {
+  if (!paused) return;
+  paused = false;
+  document.body.classList.remove('paused');
+}
+function setAudioEnabled(on) {
+  audioOn = !!on;
+  if (!audioOn) stopAudio();
+}
+// 結果カードは Esc でも閉じられる（preventDefault はしない）
+document.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape' && $('clear').style.display === 'flex') { sfx.close(); closeClear(); }
+});
+
+async function boot() {
+  if (yt) {
+    yt.game.firstFrameReady();          // 読み込み画面が出た時点で知らせる
+    yt.system.onPause(pauseGame);
+    yt.system.onResume(resumeGame);
+    try { setAudioEnabled(yt.system.isAudioEnabled()); } catch (e) {}
+    yt.system.onAudioEnabledChange(setAudioEnabled);
+    try { LANG = /^ja\b/i.test(await yt.system.getLanguage()) ? 'ja' : 'en'; } catch (e) { LANG = 'en'; }
+    await loadSave();
+  }
+  applyTheme();
+  document.documentElement.lang = LANG;
+  document.title = T().title;
+  $('backBtn').textContent = T().back;
+  $('shuffleBtn').textContent = T().shuffle;
+  $('peekBtn').textContent = T().peek;
+  // はじめての人は考える間もなく Lv.1 のステージ1から。2回目からはホーム（あそぶボタンで続きから）
+  if (clearedAll() === 0) start(0, 1);
+  else { show('home'); buildHome(); }
+  $('loading')?.remove();
+  yt?.game.gameReady();                 // 遊べる状態になってから知らせる
+}
+boot();
+</script>
+</body>
+</html>
