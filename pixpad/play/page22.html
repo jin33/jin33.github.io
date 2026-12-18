@@ -1,0 +1,183 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<script src="pad-frame.js?v=9"></script>
+<title>Pix Pad / page 22</title>
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="theme-color" content="#05081a">
+<meta name="format-detection" content="telephone=no">
+<meta name="description" content="Hanabi — fireworks that bloom where you touch">
+</head>
+<body>
+<script src="wave-presets.js?v=5"></script>
+<script src="wave-audio.js?v=6"></script>
+<script src="field-page.js?v=2"></script>
+<script>
+"use strict";
+/*
+  wave:grid page 22 — 花 (hanabi)
+
+  夜空いっぱいの打ち上げ花火。押したその場所で、押した瞬間に開く。
+  ・段 = 花火の型（上から 牡丹／輪／二重の輪／菊／柳／椰子／ハート／星／冠菊）。色も段で変わる。
+  ・列 = 玉の大きさ。外（列0）は1オクターブ下なので大玉、内（列2）は小玉。
+  ・押さえている間は、8分音符ごとに小さな花火がその周りで続けて開く（スターマイン）。
+  ・火の粉は尾を引いて落ちる。キックの拍で空がわずかに明るむ。
+  ・だれも押していないときは、2小節に1度、遠くで小さな花火が上がる（場が止まって見えないように）。
+  ・左下=描き方（bloom ふつう → comet 尾が長く、ゆっくり流れる → glitter 火の粉がちらちら瞬く）、
+    中下=伴奏の濃さ、右下=色（夜空 虹色→金 金一色→桜 桃色→氷 青白）。
+  ・音は wave-presets.js の 22（124BPM、A メジャーペンタ、祭りの太鼓と鈴）。
+  ・花火は押した位置（x, y）に開くだけなので、横長の窓でもそのまま（マスの位置は field-page.js に任せる）。
+*/
+const FP = FieldPage;
+const TAU = Math.PI * 2;
+
+/* ============================================================ 0. 色
+   hues: 段ごとの色相（上の段から）。花火の色は「明るい芯」と「消えぎわ」の2段で塗る */
+const PALETTES = [
+  { name: '夜空', bg: [5, 8, 26],  hues: [350, 25, 48, 95, 160, 195, 225, 270, 310], sat: 100 },
+  { name: '金',   bg: [8, 6, 4],   hues: [45, 36, 50, 30, 42, 54, 34, 48, 40],       sat: 95 },
+  { name: '桜',   bg: [22, 8, 20], hues: [340, 328, 350, 318, 0, 334, 346, 312, 356], sat: 92 },
+  { name: '氷',   bg: [3, 16, 24], hues: [190, 202, 176, 212, 186, 226, 196, 250, 180], sat: 95 },
+];
+const MODES = ['bloom', 'comet', 'glitter'];
+const GOLD = 9;                       // 色番号 0〜8 = 段の色、9 = 金（柳・冠菊）
+let hot = [], cool = [];              // 色番号 → 明るい芯の色 / 消えぎわの色
+function buildColors() {
+  const p = FP.pal();
+  hot = []; cool = [];
+  // 加算で重ね塗りするので、明るさは控えめにする（72%にすると開いた直後に重なって真っ白になり、色が見えなかった）
+  for (let r = 0; r < 9; r++) { hot.push(`hsl(${p.hues[r]},${p.sat}%,60%)`); cool.push(`hsl(${p.hues[r]},${p.sat}%,44%)`); }
+  hot.push('hsl(42,100%,62%)'); cool.push('hsl(32,95%,46%)');
+}
+
+/* ============================================================ 1. 火の粉（型付き配列を使い回す。毎フレームの割り当てなし） */
+const MAX = 3000;
+const px = new Float32Array(MAX), py = new Float32Array(MAX), ox = new Float32Array(MAX), oy = new Float32Array(MAX);
+const vx = new Float32Array(MAX), vy = new Float32Array(MAX), life = new Float32Array(MAX), span = new Float32Array(MAX);
+const tint = new Uint8Array(MAX), heavy = new Uint8Array(MAX);   // 色番号 / 1 = 重くてゆっくり落ちる（柳・冠菊）
+let cursor = 0, alive = 0;
+function spark(x, y, sx, sy, sec, color, isHeavy) {
+  const i = cursor; cursor = (cursor + 1) % MAX;
+  px[i] = ox[i] = x; py[i] = oy[i] = y; vx[i] = sx; vy[i] = sy;
+  life[i] = span[i] = sec * (0.8 + Math.random() * 0.4); tint[i] = color; heavy[i] = isHeavy ? 1 : 0;
+}
+
+// 開いた瞬間の白い光（0.18秒）
+const flashes = [];
+// ハートの外形（t = 0〜1）。大きさはおよそ ±1
+function heartX(t) { const a = t * TAU; return Math.pow(Math.sin(a), 3); }
+function heartY(t) { const a = t * TAU; return -(13 * Math.cos(a) - 5 * Math.cos(2 * a) - 2 * Math.cos(3 * a) - Math.cos(4 * a)) / 16; }
+
+// 花火を1つ開く。row = 型と色、size = 玉の大きさ（1 = 大玉）、dim = 遠くの小さな花火のとき true
+function burst(x, y, row, size, dim) {
+  // v = 飛び出す速さ。空気の抵抗で止まるまでに、大玉でおよそ画面の短辺の6割まで広がる
+  const v = FP.U * 1.0 * size, n = dim ? 0.45 : 1, c = row;
+  const ring = (count, speed, color, sec) => { const a0 = Math.random() * TAU; for (let k = 0; k < count; k++) { const a = a0 + k * TAU / count; spark(x, y, Math.cos(a) * speed, Math.sin(a) * speed, sec, color, false); } };
+  switch (row) {
+    case 0: for (let k = 0; k < 90 * n; k++) { const a = Math.random() * TAU, s = v * (0.3 + 0.7 * Math.random()); spark(x, y, Math.cos(a) * s, Math.sin(a) * s, 1.0, c, false); } break;   // 牡丹
+    case 1: ring(64 * n, v, c, 1.0); break;                                                                                                                                              // 輪
+    case 2: ring(56 * n, v, c, 1.0); ring(40 * n, v * 0.55, GOLD, 0.9); break;                                                                                                           // 二重の輪
+    case 3: for (let k = 0; k < 130 * n; k++) { const a = Math.random() * TAU, s = v * (0.82 + 0.18 * Math.random()); spark(x, y, Math.cos(a) * s, Math.sin(a) * s, 1.35, c, false); } break; // 菊
+    case 4: for (let k = 0; k < 90 * n; k++) { const a = Math.random() * TAU, s = v * 0.6 * (0.4 + 0.6 * Math.random()); spark(x, y, Math.cos(a) * s, Math.sin(a) * s, 2.3, GOLD, true); } break;   // 柳
+    case 5: { const a0 = Math.random() * TAU; for (let ray = 0; ray < 9; ray++) for (let k = 0; k < 9 * n; k++) { const a = a0 + ray * TAU / 9 + (Math.random() - 0.5) * 0.06, s = v * (0.35 + 0.085 * k); spark(x, y, Math.cos(a) * s, Math.sin(a) * s, 1.25, c, false); } break; }   // 椰子
+    case 6: for (let k = 0; k < 84 * n; k++) { const t = k / (84 * n); spark(x, y, heartX(t) * v * 0.8, heartY(t) * v * 0.8, 1.15, c, false); } break;                                    // ハート
+    case 7: { const a0 = -Math.PI / 2; for (let k = 0; k < 90 * n; k++) {                                                                                                                // 星（5つの角の輪郭）
+      const t = k / (90 * n) * 10, e = Math.floor(t), f = t - e, r0 = e % 2 ? 0.42 : 1, r1 = e % 2 ? 1 : 0.42;
+      const xa = Math.cos(a0 + e * TAU / 10) * r0, ya = Math.sin(a0 + e * TAU / 10) * r0, xb = Math.cos(a0 + (e + 1) * TAU / 10) * r1, yb = Math.sin(a0 + (e + 1) * TAU / 10) * r1;
+      spark(x, y, (xa + (xb - xa) * f) * v * 0.9, (ya + (yb - ya) * f) * v * 0.9, 1.15, c, false);
+    } break; }
+    default: for (let k = 0; k < 120 * n; k++) { const a = Math.random() * TAU, s = v * (0.25 + 0.75 * Math.random()); spark(x, y, Math.cos(a) * s, Math.sin(a) * s, 2.0, GOLD, true); } ring(30 * n, v * 0.5, c, 0.8);   // 冠菊
+  }
+  if (!dim) { flashes.push({ x, y, t0: FP.now, r: v * 0.3, row }); if (flashes.length > 12) flashes.shift(); }
+}
+const SIZE = [1, 0.74, 0.52];         // 列ごとの玉の大きさ
+
+/* ============================================================ 2. 場の進行 */
+let glow = 0, quietSteps = 0;
+function resize() { buildColors(); const ctx = FP.ctx; ctx.fillStyle = FP.rgb(FP.pal().bg); ctx.fillRect(0, 0, FP.W, FP.H); }
+
+function frame(dt) {
+  const ctx = FP.ctx, p = FP.pal(), mode = FP.mode(), now = FP.now;
+  const comet = mode === 'comet', glitter = mode === 'glitter';
+  // 前のコマを少し残して塗りつぶす = 火の粉の尾。comet は残す量を増やして尾を長くする
+  const pulse = FP.pulse();
+  glow += ((pulse > 0.5 ? 1 : 0) - glow) * 0.25;
+  ctx.globalCompositeOperation = 'source-over'; ctx.globalAlpha = 1;
+  ctx.fillStyle = FP.rgba([p.bg[0] + 22 * glow, p.bg[1] + 20 * glow, p.bg[2] + 26 * glow], comet ? 0.08 : 0.15);
+  ctx.fillRect(0, 0, FP.W, FP.H);
+
+  const drag = Math.exp(-dt * (comet ? 0.9 : 1.55)), grav = FP.U * (comet ? 0.12 : 0.3);
+  alive = 0;
+  for (let i = 0; i < MAX; i++) {
+    if (life[i] <= 0) continue;
+    life[i] -= dt; alive++;
+    ox[i] = px[i]; oy[i] = py[i];
+    const d = heavy[i] ? Math.exp(-dt * 2.6) : drag;
+    vx[i] *= d; vy[i] = vy[i] * d + grav * (heavy[i] ? 1.5 : 1) * dt;
+    px[i] += vx[i] * dt; py[i] += vy[i] * dt;
+  }
+
+  ctx.globalCompositeOperation = 'lighter'; ctx.lineCap = 'round';
+  const thick = Math.max(2.2, FP.U / 150);
+  for (let c = 0; c <= GOLD; c++) {
+    // 色ごとに、明るい芯（生まれて6割まで）と消えぎわをまとめて1回ずつ引く
+    for (let pass = 0; pass < 2; pass++) {
+      ctx.beginPath();
+      let any = false;
+      for (let i = 0; i < MAX; i++) {
+        if (life[i] <= 0 || tint[i] !== c) continue;
+        const young = life[i] > span[i] * 0.4;
+        if (young !== (pass === 0)) continue;
+        if ((glitter || heavy[i]) && !young && Math.random() < 0.55) continue;   // ちらちら瞬く
+        ctx.moveTo(ox[i], oy[i]); ctx.lineTo(px[i], py[i]); any = true;
+      }
+      if (!any) continue;
+      ctx.strokeStyle = pass === 0 ? hot[c] : cool[c];
+      ctx.globalAlpha = pass === 0 ? 1 : 0.7;
+      ctx.lineWidth = pass === 0 ? thick : thick * 0.75;
+      ctx.stroke();
+    }
+  }
+  // 火の粉の頭に白い点（生まれて6割まで）。線だけだと暗く、花火の芯のまぶしさが出ない
+  ctx.fillStyle = '#fff'; ctx.globalAlpha = 0.85;
+  const dot = thick * 0.9;
+  for (let i = 0; i < MAX; i++) if (life[i] > span[i] * 0.4) ctx.fillRect(px[i] - dot / 2, py[i] - dot / 2, dot, dot);
+  // 開いた瞬間の光（中心が白く、外へその花火の色でにじむ。0.3秒）
+  for (let k = flashes.length - 1; k >= 0; k--) {
+    const f = flashes[k], a = 1 - (now - f.t0) / 0.3;
+    if (a <= 0) { flashes.splice(k, 1); continue; }
+    const g = ctx.createRadialGradient(f.x, f.y, 0, f.x, f.y, f.r);
+    g.addColorStop(0, '#fff'); g.addColorStop(0.25, hot[f.row]); g.addColorStop(1, 'rgba(0,0,0,0)');
+    ctx.fillStyle = g; ctx.globalAlpha = a * a;
+    ctx.beginPath(); ctx.arc(f.x, f.y, f.r, 0, TAU); ctx.fill();
+  }
+  ctx.globalCompositeOperation = 'source-over'; ctx.globalAlpha = 1;
+}
+
+FP.start({
+  hint: 'touch the sky', modes: MODES, palettes: PALETTES,
+  resize, frame,
+  step(s16) {
+    if (s16 % 2) return;
+    // 押さえている間は、8分音符ごとに小さな花火がその周りで開く
+    let held = false;
+    for (let i = 0; i < FP.PADS; i++) if (FP.isHeld(i)) {
+      held = true;
+      const r = Math.min(FP.cellW(), FP.cellH()) * 0.9;
+      burst(FP.cellCx(i) + (Math.random() - 0.5) * r * 2, FP.cellCy(i) + (Math.random() - 0.5) * r * 2, FP.rowOf(i), SIZE[FP.colOf(i)] * 0.5, false);
+    }
+    // だれも押さず、空が暗いままのとき、2小節に1度、遠くで小さな花火が上がる
+    quietSteps = held || alive > 40 ? 0 : quietSteps + 1;
+    if (quietSteps >= 16) { quietSteps = 0; burst(FP.W * (0.15 + 0.7 * Math.random()), FP.H * (0.15 + 0.5 * Math.random()), (Math.random() * 9) | 0, 0.3, true); }
+  },
+  padDown(idx, x, y) { burst(x, y, FP.rowOf(idx), SIZE[FP.colOf(idx)], false); quietSteps = 0; },
+  padUp() {},
+  clear() { life.fill(0); flashes.length = 0; },
+  colorChanged() { buildColors(); },
+});
+</script>
+</body>
+</html>

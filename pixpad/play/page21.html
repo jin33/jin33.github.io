@@ -1,0 +1,629 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<script src="pad-frame.js?v=9"></script>
+<title>Pix Pad / page 21</title>
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="theme-color" content="#123d6e">
+<meta name="format-detection" content="telephone=no">
+<meta name="description" content="Gears — a clockwork blueprint that ticks on the beat">
+<style>
+  html, body {
+    margin: 0; padding: 0; width: 100%; height: 100%;
+    background: #123d6e; overflow: hidden;
+    -webkit-user-select: none; user-select: none;
+    -webkit-tap-highlight-color: transparent;
+    overscroll-behavior: none; touch-action: none;
+    font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  }
+  #stage { position: fixed; inset: 0; display: block; width: 100%; height: 100%; }
+  #bar {
+    position: fixed; top: 0; left: 0; right: 0;
+    display: flex; gap: 6px; padding: 8px;
+    padding-top: calc(8px + env(safe-area-inset-top));
+    justify-content: center; flex-wrap: wrap; z-index: 10;
+    transition: opacity .35s ease;
+  }
+  #bar.hidden { opacity: 0; pointer-events: none; }
+  #bar button {
+    border: 1px solid #e2eeff55; border-radius: 0; background: #123d6ecc; color: #e2eeff;
+    font: inherit; font-size: 13px; line-height: 1; padding: 10px 12px; min-width: 42px; cursor: pointer;
+  }
+  #bar button.on { background: #e2eeff; color: #123d6e; }
+  #hint {
+    position: fixed; inset: 0; z-index: 20; display: flex; align-items: center; justify-content: center;
+    background: #123d6e; color: #9fc3ea; font-size: 14px; letter-spacing: .3em;
+  }
+  #hint.gone { display: none; }
+  #toast {
+    position: fixed; left: 50%; bottom: calc(30px + env(safe-area-inset-bottom)); transform: translateX(-50%);
+    background: #0c2c54dd; color: #e2eeff; font-size: 13px; padding: 8px 15px;
+    opacity: 0; transition: opacity .3s ease; z-index: 15; pointer-events: none;
+  }
+  #toast.show { opacity: 1; }
+  /* 安全領域の幅を JS で読むための見えない箱 */
+  #safe { position: fixed; left: 0; top: 0; width: 0; height: 0; visibility: hidden; pointer-events: none;
+    padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left); }
+</style>
+</head>
+<body>
+<canvas id="stage"></canvas>
+<div id="safe"></div>
+
+<div id="bar" class="hidden">
+  <button id="btnMode" title="描き方">line</button>
+  <button id="btnBeat" title="伴奏の濃さ" class="on">beat 2</button>
+  <button id="btnRev" title="残響">rev</button>
+  <button id="btnClr" title="歯車を止める">clr</button>
+</div>
+
+<div id="hint">touch the gears</div>
+<div id="toast"></div>
+
+<script src="wave-presets.js?v=4"></script>
+<script src="wave-audio.js?v=6"></script>
+<script>
+"use strict";
+/*
+  wave:grid page 21 — 噛 (gears)
+
+  青焼きの製図の上で、27個の歯車が噛み合う時計仕掛け。Pix Pad 全体の約束「どう触っても伴奏と噛み合う」を、
+  そのまま機械の絵にしたページ。page4 orbit / page8 flock のように粒を記録して繰り返すことはせず、
+  押した音は1回だけ鳴る。動き続けるのは歯車のほうで、その動きは必ず拍の上でしか進まない。
+
+  ・列 = 1本の輪列（縦に9枚の歯車がかみ合っている）。どの歯車を押しても、その列の9枚がいっしょに回る。
+    隣どうしは逆回り。押した歯車が時計回りになる向きで回り出す。
+  ・歯車は脱進機のように「1歯ずつ」拍の上で進む。列0（外・低い・歯10枚）=4分、列1（歯14枚）=8分、
+    列2（内・高い・歯18枚）=16分。3列を回すと 1:2:4 の刻みが重なる。刻みの音は伴奏のハット（チッ）と同じ拍。
+  ・1回押すとおよそ3拍ぶん巻かれて回り、ほどけると止まる。長押しの間はモーターのように回り続ける。
+  ・押した瞬間（光は即時）: 歯車がぐっと揺れ、朱の光が輪列を上下へ伝わり、寸法線のように音名・周波数・歯数が書き込まれる。
+  ・同時に押した2音は寸法線で結ばれ、音程（P5、M3 など）が書かれる。どの組み合わせも濁らない。
+  ・奥の大きなテンプ（てん輪）が拍ごとに振れる。回っている列が多いほど大きく振れる。
+  ・左下=描き方（line → hatch 断面 → solid）、中下=伴奏の濃さ、右下=色（青焼き→方眼→真鍮→墨）。
+  ・音は wave-presets.js の 21（104BPM、E♭ メジャーペンタ、オルゴールの櫛・チェレスタ・時計の刻み）。
+*/
+
+/* ============================================================ 0. 定数 */
+const COLS = 3, ROWS = 9, PADS = COLS * ROWS;
+// 横長の窓（iPhone Duo の内側の横持ち・机の形の下半分）では 9列×3段に倒す（pad-frame.js の padGrid。右へ90度、1段目が右端）。
+// 輪列（列ごとに9枚かみ合う歯車）は、縦長では縦に、横長では横に並ぶ。歯車の中心は padGrid のマスの中心から出し、
+// 半径は輪列の向きの間隔で決める。隣どうしの半歯ずらし（gearAngle）は横に並べても歯が歯溝に入る（歯数がどれも偶数のため）
+window.padGridTurns = true;
+const WORLD_PAD = PADS - 1;
+const KEYS = ['1','2','3','4','5','6','7','8','9',
+              'q','w','e','r','t','y','u','i','o',
+              'a','s','d','f','g','h','z','x','c'];
+const colOf = i => i % COLS;
+const rowOf = i => (i / COLS) | 0;
+const TAU = Math.PI * 2;
+const TEETH = [10, 14, 18];        // 列0（低い音）ほど歯が粗い
+const TICK = [4, 2, 1];            // 何16分ごとに1歯進むか（4分 / 8分 / 16分）
+const WIND = [3, 6, 12];           // 1回押すと何歯ぶん巻かれるか（どの列もおよそ3拍）
+const HOLES = [4, 5, 6];           // 肉抜きの穴の数
+const rand = (a, b) => a + Math.random() * (b - a);
+const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+const mix = (a, b, k) => [a[0] + (b[0] - a[0]) * k, a[1] + (b[1] - a[1]) * k, a[2] + (b[2] - a[2]) * k];
+const rgba = (c, a) => `rgba(${c[0] | 0},${c[1] | 0},${c[2] | 0},${a})`;
+
+const NOTE_NAMES = ['C', 'D♭', 'D', 'E♭', 'E', 'F', 'G♭', 'G', 'A♭', 'A', 'B♭', 'B'];
+const midiOf = f => Math.round(69 + 12 * Math.log2(f / 440));
+const noteName = f => { const m = midiOf(f); return NOTE_NAMES[m % 12] + (Math.floor(m / 12) - 1); };
+const INTERVALS = ['P1', 'm2', 'M2', 'm3', 'M3', 'P4', 'TT', 'P5', 'm6', 'M6', 'm7', 'M7'];
+function intervalName(fa, fb) {
+  const s = Math.abs(midiOf(fb) - midiOf(fa)), n = s % 12, o = Math.floor(s / 12);
+  if (!n) return o ? `${o} oct` : 'unison';
+  return INTERVALS[n] + (o ? ` +${o}oct` : '');
+}
+
+/* ============================================================ 1. 色
+   ink = 図面の線、mark = 朱書き（押した歯車・書き込み）。明るい紙のときは線を濃く、朱を赤鉛筆にする */
+const PALETTES = [
+  { name: '青焼き', bg: [18, 61, 110],   edge: [10, 38, 74],    ink: [226, 238, 255], mark: [255, 212, 112], grid: [190, 220, 255], gridA: 0.075, dark: true },
+  { name: '方眼',   bg: [243, 239, 226], edge: [226, 218, 196], ink: [30, 62, 112],   mark: [205, 52, 40],   grid: [60, 120, 170],  gridA: 0.14,  dark: false },
+  { name: '真鍮',   bg: [24, 19, 12],    edge: [9, 7, 4],       ink: [228, 184, 104], mark: [255, 244, 214], grid: [228, 184, 104], gridA: 0.06,  dark: true },
+  { name: '墨',     bg: [245, 245, 242], edge: [226, 226, 221], ink: [28, 28, 28],    mark: [200, 40, 40],   grid: [0, 0, 0],       gridA: 0.075, dark: false },
+];
+let palIdx = 0;
+const pal = () => PALETTES[palIdx];
+
+const MODES = ['line', 'hatch', 'solid'];
+let modeIdx = 0;
+
+/* ============================================================ 2. 音 — wave-audio.js に委譲（音色は wave-presets.js の 21） */
+let audioReady = false, grooveLv = 2;
+function initAudio() {
+  WaveAudio.init();
+  WaveAudio.resume();
+  if (audioReady) return;
+  audioReady = true;
+  WaveAudio.setGroove(grooveLv);
+  WaveAudio.onStep(onStep);
+}
+// 16分ごと: 巻かれている列は、その列の刻み（4分/8分/16分）の拍で1歯進む。動きは音と同じ時刻に出す
+function onStep(s16, when) {
+  const ac = WaveAudio.ctx; if (!ac) return;
+  const ms = Math.max(0, (when - ac.currentTime) * 1000);
+  for (let c = 0; c < COLS; c++) {
+    const t = trains[c];
+    if (s16 % TICK[c]) continue;
+    if (heldIn(c)) t.energy = Math.max(t.energy, 1);   // 長押しの間はモーター
+    if (t.energy <= 0) continue;
+    t.energy--;
+    const dir = t.dir;
+    setTimeout(() => { t.target += dir * TAU / TEETH[c]; t.tickAt = now; }, ms);
+  }
+}
+// 拍の位置（16分音符単位）。音が始まる前は時計から作り、テンプが止まらないようにする
+const BPM_FALLBACK = 104;
+function beatPos() { return audioReady ? WaveAudio.stepFloat() : now * BPM_FALLBACK / 15; }
+
+/* ============================================================ 3. キャンバス */
+const canvas = document.getElementById('stage');
+const ctx = canvas.getContext('2d');
+const bgc = document.createElement('canvas'), bctx = bgc.getContext('2d');
+const safeEl = document.getElementById('safe');
+let W = 0, H = 0, DPR = 1, U = 1, R = 10, LW = 1.2, FS = 11;
+let safe = { t: 0, r: 0, b: 0, l: 0 };
+let now = 0, flash = 0;
+const padHeat = new Float32Array(PADS);
+const padW = () => window.padGrid.cellW(W, H), padH = () => window.padGrid.cellH(W, H);
+/** パッド i の歯車の中心 */
+const gx = i => window.padGrid.cellX(i, W, H) + padW() / 2;
+const gy = i => window.padGrid.cellY(i, W, H) + padH() / 2;
+
+function resize() {
+  DPR = Math.min(window.devicePixelRatio || 1, 2);
+  W = window.innerWidth; H = window.innerHeight; U = Math.min(W, H);
+  canvas.width = Math.floor(W * DPR); canvas.height = Math.floor(H * DPR);
+  bgc.width = canvas.width; bgc.height = canvas.height;
+  const cs = getComputedStyle(safeEl);
+  // 左右のセーフエリアは見ない（Duo の外側は縦バー用に片側を空けるが、Pix Pad にバーは無いので空きになるだけ。他のページと同じく全幅に描く）
+  safe = { t: parseFloat(cs.paddingTop) || 0, r: 0, b: parseFloat(cs.paddingBottom) || 0, l: 0 };
+  // ピッチ円の半径 = 段の高さの半分 → 縦に隣り合う歯車のピッチ円がちょうど接して噛み合う。
+  // 横長すぎる/縦長すぎる画面では列の幅に収まるよう小さくする（そのときは噛み合わずに少し離れる）
+  const wide = window.padGrid.isWide(W, H);
+  R = wide ? Math.min(padW() / 2, padH() * 0.4) : Math.min(padH() / 2, padW() * 0.4);
+  LW = clamp(U / 330, 1, 2);
+  FS = Math.round(clamp(U / 34, 9, 14));
+  for (let c = 0; c < COLS; c++) gears[c] = buildGear(c);
+  buildBg();
+}
+
+// 図面の紙: 中央が明るく縁が沈む地に、細かい方眼と5マスごとの太い方眼、紙のむら
+function buildBg() {
+  const p = pal();
+  bctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+  const gr = bctx.createRadialGradient(W / 2, H * 0.45, 0, W / 2, H * 0.45, Math.hypot(W, H) * 0.62);
+  gr.addColorStop(0, rgba(p.bg, 1)); gr.addColorStop(1, rgba(p.edge, 1));
+  bctx.fillStyle = gr; bctx.fillRect(0, 0, W, H);
+  const g = Math.max(8, Math.round(U / 40));
+  for (const major of [false, true]) {
+    bctx.strokeStyle = rgba(p.grid, major ? p.gridA * 1.8 : p.gridA); bctx.lineWidth = 1; bctx.beginPath();
+    for (let k = 0, x = 0; x <= W; k++, x += g) if ((k % 5 === 0) === major) { bctx.moveTo(Math.round(x) + .5, 0); bctx.lineTo(Math.round(x) + .5, H); }
+    for (let k = 0, y = 0; y <= H; k++, y += g) if ((k % 5 === 0) === major) { bctx.moveTo(0, Math.round(y) + .5); bctx.lineTo(W, Math.round(y) + .5); }
+    bctx.stroke();
+  }
+  bctx.fillStyle = rgba(p.dark ? [255, 255, 255] : [0, 0, 0], 0.025);
+  for (let i = 0; i < 1400; i++) bctx.fillRect(Math.random() * W, Math.random() * H, rand(0.6, 1.6), rand(0.6, 1.6));
+}
+
+/* ============================================================ 4. 歯車と輪列 */
+const gears = [];   // 列ごと: { N, ro, path, hub }
+// 歯先が角を落とした台形の歯。角度0の向きに歯の中心が来る。肉抜きの穴とキー溝付きの軸穴は evenodd で抜く
+function buildGear(c) {
+  const N = TEETH[c], step = TAU / N, m = 2 * R / N;
+  const ro = R + m * 0.9, rr = R - m * 1.15, tr = step * 0.29, tt = step * 0.16;
+  const path = new Path2D();
+  path.moveTo(rr * Math.cos(-step / 2), rr * Math.sin(-step / 2));
+  for (let i = 0; i < N; i++) {
+    const a = i * step;
+    path.arc(0, 0, rr, a - step / 2, a - tr);
+    path.lineTo(ro * Math.cos(a - tt), ro * Math.sin(a - tt));
+    path.arc(0, 0, ro, a - tt, a + tt);
+    path.lineTo(rr * Math.cos(a + tr), rr * Math.sin(a + tr));
+    path.arc(0, 0, rr, a + tr, a + step / 2);
+  }
+  path.closePath();
+  const nh = HOLES[c], hr = R * [0.17, 0.14, 0.11][c], hd = R * 0.56;
+  for (let k = 0; k < nh; k++) {
+    const a = (k + 0.5) * TAU / nh, x = Math.cos(a) * hd, y = Math.sin(a) * hd;
+    path.moveTo(x + hr, y); path.arc(x, y, hr, 0, TAU);
+  }
+  const br = R * 0.12, kw = br * 0.5, kh = br * 0.45, d = Math.asin(kw / 2 / br);
+  path.moveTo(br * Math.cos(-Math.PI / 2 + d), br * Math.sin(-Math.PI / 2 + d));
+  path.arc(0, 0, br, -Math.PI / 2 + d, Math.PI * 1.5 - d);
+  path.lineTo(-kw / 2, -br - kh); path.lineTo(kw / 2, -br - kh); path.closePath();
+  const hub = new Path2D(); hub.arc(0, 0, R * 0.27, 0, TAU);
+  return { N, ro, path, hub };
+}
+
+// 列ごとの輪列。ang はばねで target を追う（1歯ぶん進むたびに少し行き過ぎて戻る = 脱進機のコチッ）
+const trains = [0, 1, 2].map(() => ({ target: 0, ang: 0, vel: 0, dir: 1, energy: 0, run: 0, tickAt: -9, pulses: [] }));
+const SPRING = 380, DAMP = 2 * Math.sqrt(SPRING) * 0.42;
+// 隣り合う歯車は逆回りで、半歯ずらすと歯が相手の歯溝に入る（下の歯車 = −上の角度 − π/N）
+function gearAngle(r, c) { const a = trains[c].ang; return r % 2 ? -a - Math.PI / TEETH[c] : a; }
+const holds = new Map();      // key → { idx }
+function heldIn(c) { for (const h of holds.values()) if (colOf(h.idx) === c) return true; return false; }
+function heldIdx(i) { for (const h of holds.values()) if (h.idx === i) return true; return false; }
+
+function updateTrains(dt) {
+  for (let c = 0; c < COLS; c++) {
+    const t = trains[c];
+    for (let s = 0; s < 2; s++) {
+      const h = dt / 2;
+      t.vel += (SPRING * (t.target - t.ang) - DAMP * t.vel) * h;
+      t.ang += t.vel * h;
+    }
+    t.run += ((t.energy > 0 || heldIn(c) ? 1 : 0) - t.run) * Math.min(1, dt * 3);
+    for (let i = t.pulses.length - 1; i >= 0; i--) if (now - t.pulses[i].t0 > 2.5) t.pulses.splice(i, 1);
+  }
+}
+// 朱の光: 押した歯車から輪列を上下へ1枚ずつ伝わる（伝わるほど弱く）
+const glow = new Float32Array(PADS);
+function updateGlow() {
+  for (let i = 0; i < PADS; i++) {
+    const r = rowOf(i), t = trains[colOf(i)];
+    let g = heldIdx(i) ? 0.85 : 0;
+    for (const p of t.pulses) {
+      const dr = Math.abs(r - p.r), tau = now - p.t0 - dr * 0.05;
+      if (tau >= 0) g += Math.exp(-tau * 2.6) * Math.pow(0.62, dr) * p.s;
+    }
+    glow[i] = Math.min(1.2, g);
+  }
+}
+
+/* ============================================================ 5. 書き込み（寸法線） */
+const callouts = new Map();   // idx → { t0, held }
+const links = [];             // { a, b, t0, label }
+const recent = [];            // { idx, t } 直前に押した音（和音の検出）
+function noteHz(i) { return WaveAudio.noteOf(i); }
+
+/* ============================================================ 6. 描画 */
+function drawBalance() {
+  // 奥のテンプ: 2拍で1往復し、拍の瞬間にいちばん速く中央を通る。回っている列が多いほど大きく振れる
+  const p = pal(), running = trains.reduce((s, t) => s + t.run, 0);
+  const Rb = U * 0.4, th = (0.3 + 0.8 * running / 3) * Math.sin(Math.PI * beatPos() / 4);
+  ctx.save();
+  ctx.translate(W / 2, H / 2); ctx.rotate(th);
+  ctx.strokeStyle = rgba(p.ink, 0.1 + 0.06 * running / 3 + flash * 0.04); ctx.lineWidth = LW;
+  ctx.beginPath(); ctx.arc(0, 0, Rb, 0, TAU); ctx.moveTo(Rb * 0.9, 0); ctx.arc(0, 0, Rb * 0.9, 0, TAU);
+  for (let k = 0; k < 3; k++) { const a = k * TAU / 3; ctx.moveTo(Math.cos(a) * Rb * 0.12, Math.sin(a) * Rb * 0.12); ctx.lineTo(Math.cos(a) * Rb * 0.9, Math.sin(a) * Rb * 0.9); }
+  for (let k = 0; k < 12; k++) { const a = k * TAU / 12, x = Math.cos(a) * Rb * 1.04, y = Math.sin(a) * Rb * 1.04; ctx.moveTo(x + Rb * 0.025, y); ctx.arc(x, y, Rb * 0.025, 0, TAU); }
+  ctx.stroke();
+  // ひげぜんまい: 振れに合わせて巻きが締まる・ゆるむ
+  ctx.rotate(-th * 0.6);
+  ctx.beginPath();
+  for (let k = 0; k <= 160; k++) {
+    const u = k / 160, a = u * TAU * 5, rr = Rb * (0.04 + 0.2 * u) * (1 + th * 0.12 * u);
+    if (k) ctx.lineTo(Math.cos(a) * rr, Math.sin(a) * rr); else ctx.moveTo(Math.cos(a) * rr, Math.sin(a) * rr);
+  }
+  ctx.stroke();
+  ctx.restore();
+}
+
+function drawCenterlines() {
+  const p = pal();
+  ctx.strokeStyle = rgba(p.ink, 0.22); ctx.lineWidth = 1;
+  ctx.setLineDash([14, 4, 2, 4]);
+  ctx.beginPath();
+  for (let c = 0; c < COLS; c++) {
+    // 輪列の両端（1段目と9段目の歯車）の中心を結び、半径ぶん外へ伸ばす
+    const a = c, b = (ROWS - 1) * COLS + c, d = Math.hypot(gx(b) - gx(a), gy(b) - gy(a)) || 1;
+    const ux = (gx(b) - gx(a)) / d, uy = (gy(b) - gy(a)) / d;
+    ctx.moveTo(gx(a) - ux * R, gy(a) - uy * R); ctx.lineTo(gx(b) + ux * R, gy(b) + uy * R);
+  }
+  ctx.stroke();
+  ctx.setLineDash([]);
+}
+
+function drawGear(i, mode) {
+  const p = pal(), r = rowOf(i), c = colOf(i), G = gears[c], t = trains[c];
+  const x = gx(i), y = gy(i), g = Math.min(1, glow[i]);
+  const tk = Math.exp(-(now - t.tickAt) * 14) * t.run;          // 1歯進んだ瞬間だけ線が少し太る
+  const col = mix(p.ink, p.mark, g);
+  ctx.save(); ctx.translate(x, y);
+  // ピッチ円（一点鎖線）と中心の十字は回さない
+  ctx.strokeStyle = rgba(p.ink, 0.28); ctx.lineWidth = 1;
+  ctx.setLineDash([R * 0.2, R * 0.07, R * 0.025, R * 0.07]);
+  ctx.beginPath(); ctx.arc(0, 0, R, 0, TAU); ctx.stroke();
+  ctx.setLineDash([]);
+  ctx.beginPath(); ctx.moveTo(-R * 0.45, 0); ctx.lineTo(R * 0.45, 0); ctx.moveTo(0, -R * 0.45); ctx.lineTo(0, R * 0.45); ctx.stroke();
+  ctx.rotate(gearAngle(r, c));
+  if (mode === 'solid') {
+    ctx.fillStyle = rgba(col, (p.dark ? 0.2 : 0.14) + 0.28 * g);
+    ctx.fill(G.path, 'evenodd');
+  } else if (mode === 'hatch' || g > 0.05) {
+    // 断面のハッチング。線は画面に対して45°のまま（歯車といっしょに回さない）。line のときは光っている間だけ朱で入れる
+    ctx.save();
+    ctx.clip(G.path, 'evenodd');
+    ctx.rotate(-gearAngle(r, c));
+    const sp = Math.max(4, R * 0.13), ro = G.ro;
+    ctx.strokeStyle = mode === 'hatch' ? rgba(col, 0.42 + 0.3 * g) : rgba(p.mark, 0.5 * g);
+    ctx.lineWidth = 1; ctx.beginPath();
+    for (let k = -2 * ro; k <= 2 * ro; k += sp) { ctx.moveTo(k + ro, -ro); ctx.lineTo(k - ro, ro); }
+    ctx.stroke();
+    ctx.restore();
+  }
+  ctx.strokeStyle = rgba(col, 0.92);
+  ctx.lineWidth = LW * (1 + 1.3 * g + 0.5 * tk);
+  ctx.stroke(G.path);
+  ctx.lineWidth = LW * 0.8;
+  ctx.stroke(G.hub);
+  ctx.restore();
+}
+
+// 押したマスの四隅に置く選択の鉤（光と同じく即時）
+function drawBrackets() {
+  const p = pal(), pw = padW(), ph = padH(), L = Math.min(pw, ph) * 0.14;
+  ctx.lineWidth = LW;
+  for (let i = 0; i < PADS; i++) {
+    const v = padHeat[i]; if (v < 0.01) { padHeat[i] = 0; continue; }
+    padHeat[i] = heldIdx(i) ? Math.max(v, 0.6) : v * 0.92;
+    const x0 = window.padGrid.cellX(i, W, H) + 4, y0 = window.padGrid.cellY(i, W, H) + 4, x1 = x0 + pw - 8, y1 = y0 + ph - 8;
+    ctx.strokeStyle = rgba(p.mark, 0.7 * v); ctx.beginPath();
+    ctx.moveTo(x0, y0 + L); ctx.lineTo(x0, y0); ctx.lineTo(x0 + L, y0);
+    ctx.moveTo(x1 - L, y0); ctx.lineTo(x1, y0); ctx.lineTo(x1, y0 + L);
+    ctx.moveTo(x1, y1 - L); ctx.lineTo(x1, y1); ctx.lineTo(x1 - L, y1);
+    ctx.moveTo(x0 + L, y1); ctx.lineTo(x0, y1); ctx.lineTo(x0, y1 - L);
+    ctx.stroke();
+  }
+}
+
+// 文字の下に紙の色を敷いて、線を切って書き込んだように見せる
+function label(text, x, y, align, size, color, a) {
+  const p = pal();
+  ctx.font = `${size >= FS ? 600 : 400} ${size}px ui-monospace, "SF Mono", Menlo, monospace`;
+  ctx.textAlign = align; ctx.textBaseline = 'middle';
+  const w = ctx.measureText(text).width, x0 = align === 'left' ? x : align === 'right' ? x - w : x - w / 2;
+  ctx.fillStyle = rgba(p.bg, 0.82 * a); ctx.fillRect(x0 - 2, y - size * 0.62, w + 4, size * 1.24);
+  ctx.fillStyle = rgba(color, a); ctx.fillText(text, x, y);
+  return w;
+}
+
+// 寸法線ふうの書き込み: 歯車の縁から引き出し線を出し、音名・周波数・歯数を書く
+function drawCallouts() {
+  const p = pal();
+  for (const [i, co] of callouts) {
+    const k = co.held ? 1 : 1 - (now - co.t0) / 1.8;
+    if (k <= 0) { callouts.delete(i); continue; }
+    const a = Math.min(1, k * 2), r = rowOf(i), c = colOf(i), G = gears[c];
+    // 右端の列は左へ、いちばん上の段は下へ（上段ボタンを避ける）。画面上の列・段で決める
+    const sx = window.padGrid.screenCol(i, W, H) === window.padGrid.across(W, H) - 1 ? -1 : 1;
+    const sy = window.padGrid.screenRow(i, W, H) === 0 ? 1 : -1;
+    const ax = gx(i) + sx * G.ro * 0.72, ay = gy(i) + sy * G.ro * 0.72;
+    const ex = ax + sx * R * 0.38, ey = ay + sy * R * 0.38;
+    const f = noteHz(i), main = noteName(f), sub = `${Math.round(f)}Hz z${G.N}`;
+    ctx.font = `600 ${FS}px ui-monospace, "SF Mono", Menlo, monospace`;
+    const w = Math.max(ctx.measureText(main).width, ctx.measureText(sub).width * 0.86) + 6;
+    // 文字は画面（安全領域）の内側に収める。寄せた分だけ棚の線も伸び縮みする
+    const tx = sx > 0 ? Math.min(ex + 3, W - safe.r - 4 - w) : Math.max(ex - 3, safe.l + 4 + w);
+    const shelf = tx + sx * w, al = sx > 0 ? 'left' : 'right';
+    ctx.strokeStyle = rgba(p.mark, a); ctx.fillStyle = rgba(p.mark, a); ctx.lineWidth = 1;
+    ctx.beginPath(); ctx.arc(ax, ay, 2, 0, TAU); ctx.fill();
+    ctx.beginPath(); ctx.moveTo(ax, ay); ctx.lineTo(ex, ey); ctx.lineTo(shelf, ey); ctx.stroke();
+    label(main, tx, ey - FS * 0.72, al, FS, p.mark, a);
+    label(sub, tx, ey + FS * 0.62, al, Math.round(FS * 0.86), p.mark, a * 0.85);
+  }
+}
+
+// 同時に押した2音を結ぶ寸法線（両端に矢印）と、その音程
+function drawLinks() {
+  const p = pal();
+  for (let n = links.length - 1; n >= 0; n--) {
+    const L = links[n], both = heldIdx(L.a) && heldIdx(L.b);
+    if (both) L.t0 = now;
+    const k = 1 - (now - L.t0) / 1.6;
+    if (k <= 0) { links.splice(n, 1); continue; }
+    const a = Math.min(1, k * 2);
+    const x0 = gx(L.a), y0 = gy(L.a), x1 = gx(L.b), y1 = gy(L.b);
+    const d = Math.hypot(x1 - x0, y1 - y0); if (d < 1) continue;
+    const ux = (x1 - x0) / d, uy = (y1 - y0) / d, s0 = gears[colOf(L.a)].ro * 0.3, s1 = gears[colOf(L.b)].ro * 0.3;
+    const ax = x0 + ux * s0, ay = y0 + uy * s0, bx = x1 - ux * s1, by = y1 - uy * s1, hs = 7;
+    ctx.strokeStyle = rgba(p.mark, a * 0.9); ctx.fillStyle = rgba(p.mark, a * 0.9); ctx.lineWidth = 1;
+    ctx.setLineDash([5, 4]); ctx.beginPath(); ctx.moveTo(ax, ay); ctx.lineTo(bx, by); ctx.stroke(); ctx.setLineDash([]);
+    for (const [px, py, dx, dy] of [[ax, ay, ux, uy], [bx, by, -ux, -uy]]) {
+      ctx.beginPath(); ctx.moveTo(px, py);
+      ctx.lineTo(px + dx * hs - dy * hs * 0.38, py + dy * hs + dx * hs * 0.38);
+      ctx.lineTo(px + dx * hs + dy * hs * 0.38, py + dy * hs - dx * hs * 0.38);
+      ctx.closePath(); ctx.fill();
+    }
+    label(L.label, (ax + bx) / 2, (ay + by) / 2, 'center', FS, p.mark, a);
+  }
+}
+
+// 図面の枠（画面の角丸に沿う）と、左の余白に縦書きの表題
+function drawSheet() {
+  const p = pal();
+  ctx.strokeStyle = rgba(p.ink, 0.3); ctx.lineWidth = 1;
+  if (typeof window.padScreenFrame === 'function') { try { window.padScreenFrame(ctx, W, H, 1, 5); } catch (e) {} }
+  const margin = padW() / 2 - gears[0].ro - safe.l;
+  if (margin < FS + 4) return;
+  ctx.save();
+  ctx.translate(safe.l + margin / 2 + 1, H / 2); ctx.rotate(-Math.PI / 2);
+  ctx.font = `400 ${Math.round(FS * 0.86)}px ui-monospace, "SF Mono", Menlo, monospace`;
+  ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillStyle = rgba(p.ink, 0.42);
+  ctx.fillText(`PIX·PAD  No.21  GEARS  —  E♭ PENTA  ♩=104  z ${TEETH.join(':')}  1:1`, 0, 0);
+  ctx.restore();
+}
+
+function render() {
+  const p = pal(), mode = MODES[modeIdx];
+  ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+  ctx.drawImage(bgc, 0, 0, W, H);
+  if (flash > 0.01) { ctx.fillStyle = rgba(p.ink, flash * 0.025); ctx.fillRect(0, 0, W, H); }
+  drawBalance();
+  drawCenterlines();
+  updateGlow();
+  for (let i = 0; i < PADS; i++) drawGear(i, mode);
+  drawLinks();
+  drawBrackets();
+  drawCallouts();
+  drawSheet();
+  drawHud();
+}
+
+let showKeys = matchMedia('(pointer: fine)').matches;
+let lastUI = 0;
+function drawHud() {
+  if (!showKeys || performance.now() - lastUI > 4000) return;
+  ctx.save(); ctx.globalAlpha = 0.35; ctx.fillStyle = rgba(pal().ink, 1);
+  ctx.font = '12px ui-monospace, monospace'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+  for (let i = 0; i < PADS; i++) ctx.fillText(KEYS[i].toUpperCase(), gx(i) + R * 0.62, gy(i) + R * 0.62);
+  ctx.restore();
+}
+
+/* ============================================================ 7. メインループ */
+let last = 0, lastPulse = 0;
+function draw(ts) {
+  requestAnimationFrame(draw);
+  const t = ts / 1000, dt = last ? Math.min(0.05, t - last) : 0.016;
+  last = t; now = t;
+  if (audioReady) WaveAudio.read();
+  const pulse = audioReady ? WaveAudio.pulse : 0;
+  if (pulse > 0.7 && lastPulse <= 0.7) flash = 1;
+  lastPulse = pulse;
+  flash *= 0.9;
+  updateTrains(dt);
+  render();
+  updateBar();
+}
+
+/* ============================================================ 8. 入力 */
+const pointers = new Map();   // pointerId → pad idx
+const voices = new Map();     // key → WaveAudio voice
+function markUI() { lastUI = performance.now(); }
+function cellFrom(x, y) {
+  return window.padGrid.at(x, y, W, H);
+}
+function padDown(key, idx) {
+  if (idx < 0 || idx >= PADS) return;
+  initAudio();
+  WaveAudio.resume();
+  padUp(key);
+  padHeat[idx] = 1;
+  if (idx === WORLD_PAD) cycleColor();          // 色を送る。音・歯車は普通に動く
+  const r = rowOf(idx), c = colOf(idx), t = trains[c];
+  // 押した歯車が時計回りになる向きで列ごと巻く。揺れと光は即時、1歯ずつ進むのは拍の上
+  t.dir = r % 2 ? -1 : 1;
+  t.energy = Math.min(WIND[c] * 2, t.energy + WIND[c]);
+  t.vel += t.dir * 2.6;
+  t.pulses.push({ r, t0: now, s: 1 });
+  if (t.pulses.length > 8) t.pulses.shift();
+  callouts.set(idx, { t0: now, held: true });
+  // 和音: いま押さえている音と、直前0.3秒以内に押した音を寸法線で結ぶ
+  const f = noteHz(idx), partners = new Set();
+  for (const h of holds.values()) if (h.idx !== idx) partners.add(h.idx);
+  for (const q of recent) if (q.idx !== idx && now - q.t < 0.3) partners.add(q.idx);
+  for (const j of partners) {
+    if (links.some(L => (L.a === j && L.b === idx) || (L.a === idx && L.b === j))) continue;
+    links.push({ a: j, b: idx, t0: now, label: intervalName(noteHz(j), f) });
+    if (links.length > 6) links.shift();
+  }
+  recent.push({ idx, t: now }); if (recent.length > 8) recent.shift();
+  holds.set(key, { idx });
+  voices.set(key, WaveAudio.pluck(idx, 1.0, { hold: true }));
+}
+function padUp(key) {
+  const h = holds.get(key);
+  if (h) {
+    holds.delete(key);
+    const co = callouts.get(h.idx);
+    if (co && !heldIdx(h.idx)) { co.held = false; co.t0 = now; }
+  }
+  const v = voices.get(key);
+  if (v) { voices.delete(key); WaveAudio.release(v); }
+}
+canvas.addEventListener('pointerdown', e => {
+  markUI();
+  const c = cellFrom(e.clientX, e.clientY);
+  pointers.set(e.pointerId, c);
+  if (c >= 0) padDown(e.pointerId, c);
+});
+canvas.addEventListener('pointermove', e => {
+  if (!pointers.has(e.pointerId)) return;
+  const c = cellFrom(e.clientX, e.clientY);
+  if (c >= 0 && c !== pointers.get(e.pointerId)) {
+    pointers.set(e.pointerId, c);
+    padDown(e.pointerId, c);
+  }
+});
+['pointerup', 'pointercancel'].forEach(t =>
+  window.addEventListener(t, e => { pointers.delete(e.pointerId); padUp(e.pointerId); }));
+window.addEventListener('keydown', e => {
+  if (e.repeat) return;
+  markUI();
+  const i = KEYS.indexOf(e.key.toLowerCase());
+  if (i >= 0) { e.preventDefault(); showKeys = true; padDown('k' + i, i); return; }
+  if (e.key === 'm') cycleMode();
+  else if (e.key === 'b') cycleBeat();
+  else if (e.key === 'v') toggleRev();
+  else if (e.key === 'n') stopAll();
+});
+window.addEventListener('keyup', e => {
+  const i = KEYS.indexOf(e.key.toLowerCase());
+  if (i >= 0) padUp('k' + i);
+});
+
+/* ============================================================ 9. コントロール */
+const bar = document.getElementById('bar');
+function updateBar() { bar.classList.toggle('hidden', performance.now() - lastUI >= 3600); }
+['pointerdown', 'pointermove'].forEach(ev => bar.addEventListener(ev, markUI));
+let toastT = null;
+function showToast(m) {
+  const t = document.getElementById('toast');
+  t.textContent = m; t.classList.add('show');
+  clearTimeout(toastT); toastT = setTimeout(() => t.classList.remove('show'), 1400);
+}
+function cycleMode() {
+  modeIdx = (modeIdx + 1) % MODES.length;
+  document.getElementById('btnMode').textContent = MODES[modeIdx];
+  showToast(MODES[modeIdx]);
+}
+function cycleBeat() {
+  initAudio();
+  grooveLv = WaveAudio.cycleGroove();
+  document.getElementById('btnBeat').textContent = 'beat ' + grooveLv;
+  showToast('groove ' + grooveLv);
+}
+function toggleRev() {
+  initAudio();
+  const on = WaveAudio.toggleReverb();
+  document.getElementById('btnRev').classList.toggle('on', on);
+  showToast(on ? 'reverb on' : 'reverb off');
+}
+// 場を消す: 巻きをほどいて全部の歯車をその場で止め、書き込みを消す（押さえている音の書き込みは残す）
+function stopAll() {
+  for (const t of trains) { t.energy = 0; t.target = t.ang; t.vel = 0; t.pulses.length = 0; }
+  for (const i of [...callouts.keys()]) if (!heldIdx(i)) callouts.delete(i);
+  links.length = 0; recent.length = 0;
+  showToast('stop');
+}
+// 右下パッド専用: 青焼き→方眼→真鍮→墨→…
+function cycleColor() {
+  palIdx = (palIdx + 1) % PALETTES.length;
+  const bg = `rgb(${pal().bg.join(',')})`;
+  document.querySelector('meta[name=theme-color]').setAttribute('content', bg);
+  document.body.style.background = bg;
+  buildBg();
+  showToast(pal().name);
+}
+document.getElementById('btnMode').onclick = () => { markUI(); cycleMode(); };
+document.getElementById('btnBeat').onclick = () => { markUI(); cycleBeat(); };
+document.getElementById('btnRev').onclick  = () => { markUI(); toggleRev(); };
+document.getElementById('btnClr').onclick  = () => { markUI(); stopAll(); };
+
+/* --- 起動 --- */
+const hint = document.getElementById('hint');
+hint.addEventListener('pointerdown', e => {
+  e.preventDefault(); hint.classList.add('gone'); markUI(); initAudio();
+}, { once: true });
+
+window.addEventListener('resize', resize);
+resize();
+requestAnimationFrame(draw);
+</script>
+</body>
+</html>

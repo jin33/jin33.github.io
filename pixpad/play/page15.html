@@ -1,0 +1,316 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<script src="pad-frame.js?v=9"></script>
+<title>Pix Pad / page 15</title>
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="theme-color" content="#140a12">
+<meta name="format-detection" content="telephone=no">
+<meta name="description" content="Choir — 27 pixel singers">
+</head>
+<body>
+<script src="wave-presets.js?v=3"></script>
+<script src="wave-audio.js?v=6"></script>
+<script src="pixel-engine.js?v=2"></script>
+<script src="pixel-page.js?v=4"></script>
+<script>
+"use strict";
+/*
+  wave:grid page 15 — 唄 (choir)
+
+  ドット系の1枚目。27マスそれぞれに小さな歌い手が1匹ずつ立つ劇場のひな壇。
+  ・段（行）= 種族。上から ひよこ／ねこ／おばけ／スライム／カエル／ペンギン／きのこ／ロボ／クマ。
+    上ほど高い声の小さな生き物、下ほど低い声の重い生き物にしてある。
+  ・列 = 体の大きさ。外（列0）は1オクターブ下なので大きく、内（列2）は1オクターブ上なので小さい。
+  ・ふだんは伴奏の4分音符に合わせて2コマで揺れる（列ごとに裏拍と表拍を交互にして、客席から見て波打つ）。
+  ・押すとスポットライトが当たって歌い、音符が立ちのぼる。長押しの間は歌い続け、口は8分音符で開閉する。
+  ・3匹以上が同時に歌うと、天井から紙吹雪が降る。
+  ・色は右下パッド（キー C）。劇場→月夜→携帯ゲーム機→セピア と送る。
+*/
+const K = PixelKit, PP = PixelPage;
+// 横長の窓（iPhone Duo の内側の横持ち）では 9列×3段に倒す（pad-frame.js の padGrid）。
+// ひな壇は画面上の段ごとに1枚なので、横長では3段になり、1段に9種族が同じ大きさで並ぶ（上の段ほど大きい）
+window.padGridTurns = true;
+
+/* ============================================================ 0. パレット */
+// 番号の役割: 0 透明 / 1〜3 壁 / 4〜6 幕 / 7〜9 ひな壇の木 / 10 輪郭 / 11〜14 白〜黒 /
+//            15〜25 体色 / 26 スポットライトの光
+const BASE_HEX = [
+  '#000000', '#140a12', '#24121e', '#321a2a',
+  '#4a0f1c', '#7a1a2a', '#a8323a',
+  '#3a2414', '#5e3a1e', '#8a5a2e',
+  '#0a0508', '#fff8ec', '#c8c2d6', '#7c7690', '#221c2a',
+  '#ffd84a', '#ff9a3a', '#e8483a', '#ff8ab8',
+  '#9aee6a', '#3fae4a', '#3fd9c4', '#4a8aff',
+  '#d49a64', '#8a5634', '#8a5cff',
+  '#fff0b0',
+];
+const PALETTES = [
+  { name: '劇場', hex: BASE_HEX },
+  { name: '月夜', hex: K.derivePalette(BASE_HEX, 'night') },
+  { name: '携帯ゲーム機', hex: K.derivePalette(BASE_HEX, 'gb') },
+  { name: 'セピア', hex: K.derivePalette(BASE_HEX, 'sepia') },
+];
+// 粒子の色（1系統5段: 芯→消える直前）。0 金 / 1 桃 / 2 水 / 3 若葉
+const RAMPS = new Uint8Array([
+  11, 26, 15, 16, 3,
+  11, 18, 17, 25, 3,
+  11, 21, 22, 25, 3,
+  11, 19, 20, 21, 3,
+]);
+const OUTLINE = 10;
+const NO_RIM = new Uint8Array(32); NO_RIM[14] = 1;   // 目や口の黒は照らさない
+
+/* ============================================================ 1. 歌い手の状態 */
+const PADS = PP.PADS;
+const singing = new Uint8Array(PADS);     // 押している間 1
+const singT = new Uint16Array(PADS);      // 歌い始めてからの tick
+const quietT = new Uint16Array(PADS);     // 離してからの tick（口を閉じる余韻）
+const blinkAt = new Uint16Array(PADS);
+for (let i = 0; i < PADS; i++) blinkAt[i] = 60 + ((K.rnd() * 300) | 0);
+quietT.fill(999);                        // 起動直後はだれも歌っていない（スポットライトなし）
+
+// 音符（♪）の小さなプール
+const NOTE_MAX = 96;
+const nX = new Float32Array(NOTE_MAX), nY = new Float32Array(NOTE_MAX), nLife = new Uint16Array(NOTE_MAX);
+const nRamp = new Uint8Array(NOTE_MAX), nPh = new Float32Array(NOTE_MAX);
+let nCur = 0;
+function spawnNote(x, y, ramp) {
+  const i = nCur; nCur = (nCur + 1) % NOTE_MAX;
+  nX[i] = x; nY[i] = y; nLife[i] = 70; nRamp[i] = ramp; nPh[i] = K.rnd() * 6.28;
+}
+
+/* ============================================================ 2. 配置 */
+const cellCx = i => PP.cellX(i) + PP.cellW() / 2;
+const riserY = screenRow => Math.round(PP.gridTop() + PP.cellH() * (screenRow + 1)) - 4;   // 画面上のその段のひな壇の上面
+const riserOf = i => riserY(PP.screenRowOf(i));                              // その歌い手が立つひな壇の上面
+const SIZES = [9, 7, 5];
+// 外ほど大きい。マスの幅が狭いとき（9列に倒したとき、約21ドット）は隣と重ならない大きさまで縮める
+const sizeOf = i => Math.min(SIZES[PP.colOf(i)], Math.max(4, ((PP.cellW() - 5) / 2) | 0));
+
+/* ============================================================ 3. 背景（静的） */
+function build() {
+  const W = K.LW, H = K.LH;
+  // 壁: 縦の目地を1本おきにディザで入れる
+  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+    const stripe = (x % 12) === 0 ? 3 : ((x % 12) === 1 && (y & 1)) ? 3 : 2;
+    K.bgPut(x, y, y < 3 ? 1 : stripe);
+  }
+  // ひな壇（段ごとの板）
+  for (let r = 0; r < PP.gridDown(); r++) {
+    const y = riserY(r);
+    K.bgRect(0, y, W, 1, 9); K.bgRect(0, y + 1, W, 2, 8); K.bgRect(0, y + 3, W, 1, 7);
+    for (let x = 5; x < W; x += 16) K.bgPut(x, y + 2, 7);   // 板の継ぎ目
+  }
+  // 左右の幕（ひだを3色で）
+  for (let y = 0; y < H; y++) {
+    for (let k = 0; k < 7; k++) {
+      const c = k === 1 || k === 4 ? 6 : k === 3 || k === 6 ? 4 : 5;
+      K.bgPut(k, y, c); K.bgPut(W - 1 - k, y, c);
+    }
+  }
+  // 上の垂れ幕（波形のふちと金の房）
+  for (let x = 0; x < W; x++) {
+    const h = 6 + ((x % 10) < 5 ? (x % 10) >> 1 : (10 - (x % 10)) >> 1);
+    for (let y = 0; y < h; y++) K.bgPut(x, y, y === h - 1 ? 4 : 5);
+    if (x % 10 === 5) { K.bgPut(x, h, 15); K.bgPut(x, h + 1, 16); }
+  }
+}
+
+/* ============================================================ 4. 種族ごとの描き方
+   (cx, fy) = 足元中心、r = 体の半径、bob = 揺れ（0/1）、sing = 口の開き（0〜2）、eye = 0 普通 / 1 まばたき / 2 にっこり */
+function eyes(cx, cy, dx, eye, tall) {
+  for (let s = -1; s <= 1; s += 2) {
+    const x = cx + s * dx;
+    if (eye === 2) { K.sp(x - 1, cy, 14); K.sp(x, cy - 1, 14); K.sp(x + 1, cy, 14); }
+    else if (eye === 1) { K.sp(x, cy, 14); K.sp(x + 1, cy, 14); }
+    else { K.sp(x, cy, 14); if (tall) K.sp(x, cy - 1, 14); }
+  }
+}
+function mouth(cx, y, sing, wide) {
+  if (sing <= 0) { K.sp(cx, y, 14); if (wide) { K.sp(cx - 1, y, 14); K.sp(cx + 1, y, 14); } return; }
+  const w = wide ? 2 : 1;
+  for (let dy = 0; dy < sing + 1; dy++) for (let dx = -w + 1; dx < w; dx++) K.sp(cx + dx, y + dy, 14);
+  K.sp(cx, y + sing, 18);                                   // 舌
+}
+const SPECIES = [
+  // 0 ひよこ
+  (cx, fy, r, bob, sing, eye) => {
+    const cy = fy - r + bob;
+    K.spEllipse(cx, cy, r, r, 15);
+    K.spEllipse(cx - r + 1, cy + 1, 2, Math.max(1, r >> 1), 16);        // 羽
+    K.sp(cx, cy - r - 1, 15); K.sp(cx + 1, cy - r - 2, 15);            // とさか
+    eyes(cx, cy - (r >> 2), Math.max(2, r >> 1), eye, r > 6);
+    const my = cy + 1;
+    K.sp(cx, my, 16); K.sp(cx + 1, my, 16); if (sing) { K.sp(cx, my + 1, 17); K.sp(cx, my + sing + 1, 16); }
+    K.sp(cx - 2, fy, 16); K.sp(cx + 2, fy, 16);
+  },
+  // 1 ねこ
+  (cx, fy, r, bob, sing, eye) => {
+    const cy = fy - r + 1 + bob;
+    K.spEllipse(cx, cy, r, r - 1, 16);
+    for (let s = -1; s <= 1; s += 2) { const ex = cx + s * (r - 2); K.sp(ex, cy - r, 16); K.sp(ex, cy - r + 1, 16); K.sp(ex - s, cy - r + 1, 16); K.sp(ex, cy - r + 1 + (r > 6 ? 1 : 0), 18); }
+    K.spRect(cx - (r >> 1), cy + (r >> 2), r, 2, 11);                   // 口元の白
+    for (let k = 0; k < 3; k++) K.sp(cx + r + 1, cy + 2 - k - (k === 2 ? bob : 0), 16);   // しっぽ
+    eyes(cx, cy - 1, Math.max(2, r >> 1), eye, r > 6);
+    mouth(cx, cy + (r >> 2), sing, false);
+  },
+  // 2 おばけ（足がなく、裾がひらひら動く）
+  (cx, fy, r, bob, sing, eye, t) => {
+    const cy = fy - r - 2 + bob;
+    K.spEllipse(cx, cy, r, r, 11);
+    K.spRect(cx - r, cy, r * 2 + 1, r, 11);
+    for (let x = -r; x <= r; x++) if (((x + (t >> 3)) & 1) === 0) K.sp(cx + x, cy + r, 11);
+    for (let y = cy - r + 2; y < cy + r; y++) K.sp(cx - r, y, 12);       // 影
+    eyes(cx, cy - 1, Math.max(2, r >> 1), eye, true);
+    mouth(cx, cy + 2, sing, r > 6);
+  },
+  // 3 スライム（拍でつぶれる）
+  (cx, fy, r, bob, sing, eye) => {
+    const rx = r + (bob ? 1 : 0), ry = r - (bob ? 1 : 0);
+    const cy = fy - ry;
+    for (let dy = -ry; dy <= ry; dy++) {
+      const t = dy / (ry + 0.5), hw = Math.round(rx * Math.sqrt(Math.max(0, 1 - t * t)) + (dy > 0 ? 1 : 0));
+      for (let dx = -hw; dx <= hw; dx++) K.sp(cx + dx, cy + dy, 21);
+    }
+    K.sp(cx - (rx >> 1), cy - (ry >> 1), 11); K.sp(cx - (rx >> 1) + 1, cy - (ry >> 1), 11);   // つや
+    eyes(cx, cy, Math.max(2, rx >> 1), eye, true);
+    mouth(cx, cy + 2, sing, rx > 6);
+  },
+  // 4 カエル（目が頭の上に出る）
+  (cx, fy, r, bob, sing, eye) => {
+    const cy = fy - r + 2 + bob;
+    K.spEllipse(cx, cy, r + 1, r - 2, 20);
+    K.spEllipse(cx, cy + 1, r - 2, Math.max(1, r - 5), 19);             // おなか
+    for (let s = -1; s <= 1; s += 2) {
+      const ex = cx + s * (r - 2), ey = cy - r + 2;
+      K.spEllipse(ex, ey, 2, 2, 20); K.sp(ex, ey, eye === 1 ? 20 : 11);
+      if (eye !== 1) K.sp(ex + (eye === 2 ? 0 : s > 0 ? 0 : 1), ey, 14);
+    }
+    const my = cy - 1;
+    if (sing) { K.spRect(cx - (r >> 1), my, r, 1 + sing, 14); K.sp(cx, my + sing, 18); }
+    else for (let x = -(r >> 1); x <= (r >> 1); x++) K.sp(cx + x, my + (Math.abs(x) === (r >> 1) ? -1 : 0), 14);
+  },
+  // 5 ペンギン
+  (cx, fy, r, bob, sing, eye) => {
+    const cy = fy - r - 1 + bob;
+    K.spEllipse(cx, cy, r - 1, r + 1, 13);
+    K.spEllipse(cx, cy + 1, r - 3, r - 1, 11);
+    K.sp(cx - r + 1, cy + 1, 13); K.sp(cx + r - 1, cy + 1 - bob, 13);   // 羽
+    eyes(cx, cy - (r >> 1), Math.max(1, r >> 2) + 1, eye, false);
+    K.sp(cx, cy - (r >> 1) + 2, 16); if (sing) { K.sp(cx, cy - (r >> 1) + 3, 17); K.sp(cx, cy - (r >> 1) + 3 + sing, 16); }
+    K.sp(cx - 2, fy, 16); K.sp(cx + 2, fy, 16);
+  },
+  // 6 きのこ
+  (cx, fy, r, bob, sing, eye) => {
+    const capY = fy - r - 3 + bob;
+    for (let dy = -r + 2; dy <= 0; dy++) {
+      const t = dy / (r - 1.5), hw = Math.round((r + 2) * Math.sqrt(Math.max(0, 1 - t * t)));
+      for (let dx = -hw; dx <= hw; dx++) K.sp(cx + dx, capY + dy, 17);
+    }
+    K.sp(cx - (r >> 1), capY - (r >> 1), 11); K.sp(cx + (r >> 1) + 1, capY - 1, 11); K.sp(cx, capY - r + 3, 11);   // 水玉
+    K.spRect(cx - (r >> 1) - 1, capY + 1, r + 2, fy - capY, 11);
+    for (let y = capY + 1; y <= fy; y++) K.sp(cx - (r >> 1) - 1, y, 12);
+    eyes(cx, capY + 3, Math.max(1, r >> 2) + 1, eye, false);
+    mouth(cx, capY + 5, sing, false);
+  },
+  // 7 ロボ（アンテナの灯りが歌で光る）
+  (cx, fy, r, bob, sing, eye, t, lit) => {
+    const top = fy - r * 2 + 1 + bob, w = r * 2 - 1;
+    K.spRect(cx - r + 1, top, w, r * 2 - 1, 12);
+    for (let y = top; y < fy; y++) K.sp(cx - r + 1, y, 13);
+    K.spRect(cx - r + 3, top + 2, w - 4, Math.max(3, r - 1), 14);        // 顔の画面
+    const eyC = lit ? 21 : 22, ey = top + 3 + (r > 6 ? 1 : 0);
+    if (eye !== 1) { K.sp(cx - (r >> 1), ey, eyC); K.sp(cx + (r >> 1), ey, eyC); }
+    if (sing) for (let x = -(r >> 1) + 1; x < (r >> 1); x++) K.sp(cx + x, ey + 2, (x + (t >> 2)) & 1 ? 21 : 22);
+    K.sp(cx, top - 1, 13); K.sp(cx, top - 2, 13); K.sp(cx, top - 3, lit ? 15 : 13);
+  },
+  // 8 クマ
+  (cx, fy, r, bob, sing, eye) => {
+    const cy = fy - r + bob;
+    K.spEllipse(cx, cy, r, r, 24);
+    for (let s = -1; s <= 1; s += 2) { K.spEllipse(cx + s * (r - 2), cy - r + 1, 2, 2, 24); K.sp(cx + s * (r - 2), cy - r + 1, 23); }
+    K.spEllipse(cx, cy + 2, Math.max(2, r >> 1), Math.max(1, r >> 2) + 1, 23);   // 口元
+    eyes(cx, cy - 1, Math.max(2, r >> 1), eye, false);
+    K.sp(cx, cy + 1, 14);
+    mouth(cx, cy + 3, sing, r > 6);
+  },
+];
+
+/* ============================================================ 5. 更新と描画 */
+let fallT = 0;
+function step(t) {
+  let n = 0;
+  for (let i = 0; i < PADS; i++) {
+    if (singing[i]) { singT[i]++; n++; if (singT[i] % 30 === 1) spawnNote(cellCx(i) + sizeOf(i), riserOf(i) - sizeOf(i) * 2 - 3, PP.rowOf(i) % 4); }
+    else if (quietT[i] < 999) quietT[i]++;
+    if (blinkAt[i] > 0) blinkAt[i]--; else blinkAt[i] = 120 + ((K.rnd() * 300) | 0);
+  }
+  for (let i = 0; i < NOTE_MAX; i++) if (nLife[i]) { nLife[i]--; nY[i] -= 0.5; nPh[i] += 0.09; }
+  // 3匹以上で紙吹雪
+  if (n >= 3 && (t & 1) === 0) {
+    for (let k = 0; k < n - 2 && k < 4; k++) {
+      K.emit(8 + K.rnd() * (K.LW - 16), 8, (K.rnd() - 0.5) * 0.4, 0.3 + K.rnd() * 0.4, 110 + K.rnd() * 60, (K.rnd() * 4) | 0, 0.003, 0.995);
+    }
+  }
+  fallT = n;
+}
+
+// 音符 ♪（3x5）
+function drawNote(x, y, c) {
+  x = Math.round(x); y = Math.round(y);
+  K.fx(x + 2, y, c); K.fx(x + 3, y, c); K.fx(x + 3, y + 1, c);
+  K.fx(x + 2, y + 1, c); K.fx(x + 2, y + 2, c); K.fx(x + 2, y + 3, c);
+  K.fx(x, y + 3, c); K.fx(x + 1, y + 3, c); K.fx(x, y + 4, c); K.fx(x + 1, y + 4, c);
+}
+
+function render() {
+  const t = PP.tick;
+  const q = Math.floor(PP.beat16() / 4);          // 4分音符ごとのコマ
+  const e8 = Math.floor(PP.beat16() / 2) & 1;      // 8分音符ごとの口の開閉
+
+  // スポットライト（歌っているマスだけ、上から円錐をディザで落とす）
+  for (let i = 0; i < PADS; i++) {
+    if (!singing[i] && quietT[i] > 10) continue;
+    const cx = Math.round(cellCx(i)), y0 = Math.round(PP.cellY(i)) + 1, y1 = riserOf(i);
+    const r = sizeOf(i);
+    for (let y = y0; y <= y1; y++) {
+      const hw = Math.round(r * 0.5 + (y - y0) / (y1 - y0 + 1) * (r + 3));
+      // 光は市松のディザだけで描く（塗りつぶすと歌い手より光が目立つため）
+      for (let x = cx - hw; x <= cx + hw; x++) if (((x + y) & 1) === 0 && (y & 1) === 0) K.fx(x, y, 26);
+    }
+    for (let x = cx - r - 3; x <= cx + r + 3; x++) K.fx(x, y1, 26);   // 床の光だまり（板の上面1行だけ）
+    K.light(cx, y0, r * 3 + 6, 11);
+  }
+
+  for (let i = 0; i < PADS; i++) {
+    const row = PP.rowOf(i), col = PP.colOf(i), r = sizeOf(i);
+    const fy = riserOf(i) - 1, cx = Math.round(cellCx(i));
+    const bob = singing[i] ? (e8 ? 0 : 1) : ((q + col) & 1);
+    const sing = singing[i] ? (e8 ? 2 : 1) : quietT[i] < 8 ? 1 : 0;
+    const eye = singing[i] ? 2 : blinkAt[i] < 6 ? 1 : 0;
+    SPECIES[row](cx, fy, r, bob, sing, eye, t, singing[i]);
+  }
+  K.compose(OUTLINE, NO_RIM);
+
+  for (let i = 0; i < NOTE_MAX; i++) {
+    if (!nLife[i]) continue;
+    const k = nLife[i] > 50 ? 0 : nLife[i] > 30 ? 1 : nLife[i] > 15 ? 2 : 3;
+    drawNote(nX[i] + Math.round(Math.sin(nPh[i]) * 3), nY[i], RAMPS[nRamp[i] * 5 + k]);
+  }
+  K.drawParticles(RAMPS);
+}
+
+PP.start({
+  name: 'choir', hint: 'touch to sing', palettes: PALETTES, ramps: RAMPS,
+  build, step, render,
+  padDown(i) { singing[i] = 1; singT[i] = 0; quietT[i] = 0; },
+  padUp(i) { singing[i] = 0; quietT[i] = 0; },
+  clear() { singing.fill(0); quietT.fill(999); nLife.fill(0); },
+});
+</script>
+</body>
+</html>

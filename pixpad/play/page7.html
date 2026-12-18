@@ -1,0 +1,693 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<script src="pad-frame.js?v=9"></script>
+<script src="pad-band.js?v=4"></script>
+<title>Pix Pad / page 7</title>
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="theme-color" content="#e8e4dc">
+<meta name="format-detection" content="telephone=no">
+<meta name="description" content="Geometric composition instrument">
+<style>
+  :root { color-scheme: light; }
+  html, body {
+    margin: 0; padding: 0; width: 100%; height: 100%;
+    background: #e8e4dc; overflow: hidden;
+    -webkit-user-select: none; user-select: none;
+    -webkit-tap-highlight-color: transparent;
+    overscroll-behavior: none; touch-action: none;
+    font-family: "Helvetica Neue", Helvetica, Arial, sans-serif;
+  }
+  #stage { position: fixed; inset: 0; display: block; }
+
+  #bar {
+    position: fixed; top: 0; left: 0; right: 0;
+    display: flex; gap: 6px; padding: 8px;
+    padding-top: calc(8px + env(safe-area-inset-top));
+    justify-content: center; flex-wrap: wrap;
+    transition: opacity .35s ease; z-index: 10;
+  }
+  #bar.hidden { opacity: 0; pointer-events: none; }
+  #bar button {
+    border: 2px solid #1a1a18; border-radius: 0;
+    background: #e8e4dc; color: #1a1a18;
+    font: inherit; font-size: 12px; font-weight: 700; letter-spacing: .08em;
+    line-height: 1; padding: 9px 12px; min-width: 44px; cursor: pointer;
+    text-transform: uppercase;
+  }
+  #bar button:active { background: #1a1a18; color: #e8e4dc; }
+  #bar button.on { background: #1a1a18; color: #e8e4dc; }
+
+  #intro {
+    position: fixed; inset: 0; z-index: 20;
+    display: flex; flex-direction: column; gap: 20px;
+    align-items: center; justify-content: center;
+    background: #e8e4dc; color: #1a1a18; text-align: center; padding: 26px;
+  }
+  #intro h1 { margin: 0; font-size: 60px; font-weight: 800; letter-spacing: -.02em; line-height: .92; }
+  #intro h1 small { font-size: 13px; font-weight: 500; letter-spacing: .22em; opacity: .5;
+                    display: block; margin-top: 14px; text-transform: uppercase; }
+  #intro p { margin: 0; font-size: 14px; color: #1a1a18b0; line-height: 1.95; }
+  #intro.gone { display: none; }
+
+  #toast {
+    position: fixed; left: 50%; bottom: calc(30px + env(safe-area-inset-bottom));
+    transform: translateX(-50%);
+    background: #1a1a18; color: #e8e4dc; font-size: 12px; font-weight: 700;
+    letter-spacing: .1em; text-transform: uppercase;
+    padding: 8px 15px; border-radius: 0;
+    opacity: 0; transition: opacity .3s ease; z-index: 15; pointer-events: none;
+  }
+  #toast.show { opacity: 1; }
+</style>
+</head>
+<body>
+<canvas id="stage"></canvas>
+
+<div id="bar" class="hidden">
+  <button id="btnPage" title="page 8 へ">p8→</button>
+  <button id="btnBeat" title="拍を切り替える" class="on">beat</button>
+  <button id="btnShift" title="全部を組み替える">shift</button>
+  <button id="btnClr" title="白紙に戻す">clr</button>
+</div>
+
+<div id="toast"></div>
+
+<script>
+"use strict";
+/*
+  wave:grid page 7 — 構 (composition)
+  27マス（3列×9段）のパッドだけ page1〜6 と共通で、あとは全部この版の独自設計。
+
+  考え方:
+   - 光でも墨でもなく、刷り物。平らな色と硬い輪郭だけで組む。
+     バウハウスやスイス・スタイルのポスターのように、色数を絞り、図形を大きく置く。
+   - 図形は好きな位置へ勝手には動かない。必ず16分の格子の上で動く。
+     拍が来た瞬間に「カチッ」と位置と角度が変わるので、画面が音楽に乗って見える。
+   - 押すたび図形が1つ積まれる。新しいものが手前、古いものは奥へ退がって小さくなる。
+     消えるのではなく構図の一部になっていく。
+   - shift を押すと、在る図形が全部いっせいに次の格子へ組み替わる。
+     同じ素材のまま構図だけが変わる、版を組み直す感覚。
+   - 音は明るい五音音階（メジャー・ペンタトニック）。刷り物の軽さに合わせてある。
+*/
+
+/* ============================================================
+   0. 定数
+   ============================================================ */
+const COLS = 3, ROWS = 9, PADS = COLS * ROWS;
+// 横長の窓（iPhone Duo の内側の横持ち・机の形の下半分）では 9列×3段に倒す（右へ90度。1段目が右端）。
+// 画面上の位置は pad-frame.js の padGrid に任せる。番号と音の対応は変えない
+window.padGridTurns = true;
+// 図形の構図（GX×GY の升目）はパッドの位置に依存しないので、倒さない
+const PAL_PAD = 26;
+const BPM = 104;
+const CYCLE = 32;
+const MAX_SHAPES = 26;
+
+const KEYS = ['1','2','3', '4','5','6', '7','8','9',
+              'q','w','e', 'r','t','y', 'u','i','o',
+              'a','s','d', 'f','g','h', 'z','x','c'];
+
+// A メジャー・ペンタトニック（A B C# E F#）。ラテンの明るい響き。上の段ほど高い
+// （2026-10-01 page8 と同じ音階・ほぼ同じドラムだったので、ラテンの打楽器とスティールパンに変えた）
+const SCALE = [880.00, 739.99, 659.25, 554.37, 493.88, 440.00, 369.99, 329.63, 277.18];
+const OCT = [0.5, 1, 2];               // 面＝低い / 円＝そのまま / 線＝高い
+
+// 刷り物の配色。地の色と、3〜4色の版だけで組む
+const PALETTES = [
+  { name: 'bauhaus', bg: '232,228,220', ink: '26,26,24',
+    inks: ['214,58,42', '30,64,148', '242,190,34', '26,26,24'] },
+  { name: 'swiss',   bg: '240,238,234', ink: '20,20,20',
+    inks: ['222,38,38', '20,20,20', '150,150,150', '20,20,20'] },
+  { name: 'mint',    bg: '18,22,24',   ink: '236,240,238',
+    inks: ['64,206,170', '244,120,90', '250,246,238', '120,150,240'] },
+  { name: 'sand',    bg: '226,214,192', ink: '48,38,30',
+    inks: ['196,86,44', '48,38,30', '110,124,88', '226,180,72'] },
+  { name: 'noir',    bg: '16,16,18',   ink: '236,236,232',
+    inks: ['236,236,232', '222,52,72', '236,236,232', '120,120,126'] },
+];
+let palIdx = 0;
+const pal = () => PALETTES[palIdx];
+
+const rowOf = i => (i / COLS) | 0;
+const colOf = i => i % COLS;
+const noteOf = i => SCALE[rowOf(i)] * OCT[colOf(i)];
+
+/* ============================================================
+   1. Web Audio
+   ============================================================ */
+let audio = null;
+let mixIn, toneFilter, drumBus, limiter, analyser;
+let delay, delayFb, delaySend;
+let wave = new Float32Array(1024);
+let _noise = null;
+
+function initAudio() {
+  // 背面から戻ると前の AudioContext は鳴らない。次の操作で配線だけ作り直す。
+  if (audio && !window.__audioStale) return;
+  if (window.__audioClock) { clearInterval(window.__audioClock); window.__audioClock = null; }
+  if (audio) { try { audio.close(); } catch (e) {} }
+  window.__audioStale = false;
+  if (typeof _noise !== 'undefined') _noise = null;
+  if (typeof _noiseBuf !== 'undefined') _noiseBuf = null;
+  audio = new (window.AudioContext || window.webkitAudioContext)();
+
+  limiter = audio.createDynamicsCompressor();
+  limiter.threshold.value = -6; limiter.knee.value = 10; limiter.ratio.value = 6;
+  limiter.attack.value = 0.004; limiter.release.value = 0.22;
+  limiter.connect(audio.destination);
+
+  // 音量は全ページで揃える（同じ叩き方で実測し、出力 RMS 約 -16dB に合わせた値。変えたら他ページと聴き比べる）
+  mixIn = audio.createGain(); mixIn.gain.value = 0.95;
+  toneFilter = audio.createBiquadFilter();
+  toneFilter.type = 'lowpass'; toneFilter.frequency.value = 7000; toneFilter.Q.value = 0.7;
+  mixIn.connect(toneFilter); toneFilter.connect(limiter);
+
+  delay = audio.createDelay(1.0);
+  delay.delayTime.value = (60 / BPM) * 0.75;
+  delayFb = audio.createGain();   delayFb.gain.value = 0.28;
+  delaySend = audio.createGain(); delaySend.gain.value = 0.22;
+  toneFilter.connect(delaySend); delaySend.connect(delay);
+  delay.connect(delayFb); delayFb.connect(delay);
+  delay.connect(limiter);
+
+  drumBus = audio.createGain(); drumBus.gain.value = 0.95;
+  drumBus.connect(limiter);
+
+  analyser = audio.createAnalyser();
+  analyser.fftSize = 1024; analyser.smoothingTimeConstant = 0.5;
+  toneFilter.connect(analyser); drumBus.connect(analyser);
+  wave = new Float32Array(analyser.fftSize);
+
+  transportStart = audio.currentTime + 0.12;
+  nextStepTime = transportStart;
+  nextStep = 0;
+  window.__audioClock = setInterval(padBgmTick(scheduler), 25);
+}
+
+function noiseBuf() {
+  if (_noise) return _noise;
+  _noise = audio.createBuffer(1, audio.sampleRate * 2, audio.sampleRate);
+  const d = _noise.getChannelData(0);
+  for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
+  return _noise;
+}
+
+// 立ち上がりは最短6ms（ノイズは4ms）。押した音の倍音（1〜2ms）やクラーベ（1ms）が速すぎて「プツッ」と聞こえた
+// （2026-11-19 Jin。page13 と同じ直し方）
+function osc(when, o) {
+  const a = Math.max(0.006, o.a ?? 0.006), dur = o.dur ?? 0.3;
+  const s = audio.createOscillator();
+  s.type = o.type || 'sine';
+  s.frequency.setValueAtTime(o.freq, when);
+  if (o.glideTo) s.frequency.exponentialRampToValueAtTime(o.glideTo, when + dur);
+  if (o.detune) s.detune.value = o.detune;
+  const g = audio.createGain();
+  g.gain.setValueAtTime(0.0001, when);
+  g.gain.linearRampToValueAtTime((o.gain ?? 0.3) * padMix(), when + a);
+  g.gain.exponentialRampToValueAtTime(0.0001, when + a + dur);
+  s.connect(g); g.connect(o.dest || mixIn);
+  s.start(when); s.stop(when + a + dur + 0.05);
+}
+
+function nz(when, o) {
+  const a = Math.max(0.004, o.a ?? 0.004), dur = o.dur ?? 0.2;
+  const s = audio.createBufferSource();
+  s.buffer = noiseBuf(); s.loop = true;
+  const f = audio.createBiquadFilter();
+  f.type = o.type || 'highpass';
+  f.frequency.setValueAtTime(o.freq ?? 6000, when);
+  f.Q.value = o.q ?? 1;
+  if (o.sweepTo) f.frequency.exponentialRampToValueAtTime(o.sweepTo, when + dur);
+  s.connect(f);
+  const g = audio.createGain();
+  g.gain.setValueAtTime(0.0001, when);
+  g.gain.linearRampToValueAtTime((o.gain ?? 0.3) * padMix(), when + a);
+  g.gain.exponentialRampToValueAtTime(0.0001, when + a + dur);
+  f.connect(g); g.connect(o.dest || mixIn);
+  s.start(when); s.stop(when + a + dur + 0.05);
+}
+
+/* --- 三つの声。面＝ピアノのモントゥーノ / 円＝スティールパン / 線＝フルート ------- */
+function vPlane(w, f, v) {            // 弾むピアノ: 打鍵の硬さと短い減衰
+  osc(w, { freq: f,     type: 'triangle', dur: 0.5,  a: 0.002, gain: 0.3 * v });
+  osc(w, { freq: f * 2, type: 'sine',     dur: 0.35, a: 0.002, gain: 0.1 * v, detune: 3 });
+  osc(w, { freq: f * 3, type: 'sine',     dur: 0.08, a: 0.001, gain: 0.05 * v });
+}
+function vRound(w, f, v) {            // スティールパン: 1・2・3倍音が少しずれて鳴る丸い金属
+  osc(w, { freq: f,        type: 'sine', dur: 0.8,  a: 0.003, gain: 0.26 * v });
+  osc(w, { freq: f * 2.01, type: 'sine', dur: 0.5,  a: 0.003, gain: 0.12 * v });
+  osc(w, { freq: f * 3.02, type: 'sine', dur: 0.2,  a: 0.002, gain: 0.05 * v });
+}
+function vLine(w, f, v) {             // フルート: 息のかすれと、ゆっくり立ち上がる芯
+  osc(w, { freq: f, type: 'sine',     dur: 0.9, a: 0.04, gain: 0.2 * v });
+  osc(w, { freq: f, type: 'triangle', dur: 0.7, a: 0.05, gain: 0.05 * v, detune: 5 });
+  nz(w, { dur: 0.12, a: 0.02, type: 'bandpass', freq: Math.min(12000, f * 2), q: 2, gain: 0.05 * v });
+}
+const VOICE = [vPlane, vRound, vLine];
+
+function holdVoice(w, idx) {
+  const f = noteOf(idx), c = colOf(idx);
+  const mk = (type, mul, gain, det) => {
+    const s = audio.createOscillator();
+    s.type = type; s.frequency.value = f * mul;
+    if (det) s.detune.value = det;
+    const g = audio.createGain();
+    g.gain.setValueAtTime(0.0001, w);
+    g.gain.linearRampToValueAtTime(gain, w + 0.02);
+    g.gain.exponentialRampToValueAtTime(gain * 0.55, w + 0.4);
+    s.connect(g); g.connect(mixIn);
+    s.start(w); s.stop(w + 20);
+    return { src: s, gain: g, rel: 0.3 };
+  };
+  if (c === 0) return [mk('triangle', 1, 0.12), mk('sine', 2, 0.04)];
+  if (c === 1) return [mk('sine', 1, 0.13), mk('sine', 2.01, 0.05)];
+  return [mk('sine', 1, 0.12), mk('triangle', 1, 0.03, 5)];
+}
+function release(nodes, when) {
+  if (!nodes) return;
+  for (const n of nodes) {
+    try {
+      n.gain.gain.cancelScheduledValues(when);
+      n.gain.gain.setValueAtTime(Math.max(n.gain.gain.value, 0.0001), when);
+      n.gain.gain.exponentialRampToValueAtTime(0.0001, when + n.rel);
+      n.src.stop(when + n.rel + 0.05);
+    } catch (e) {}
+  }
+}
+
+/* ============================================================
+   2. 拍
+   ============================================================ */
+// ラテンの打楽器: キック＝低いコンガ（トゥンバ）、スネア＝コンガの平手打ち、ハット＝シェイカー、クラベは木の拍子木
+function dKick(w) { osc(w, { freq: 200, glideTo: 165, type: 'sine', dur: 0.32, gain: 0.8, dest: drumBus });
+                    nz(w, { dur: 0.02, type: 'bandpass', freq: 900, q: 1, gain: 0.15, dest: drumBus }); }
+function dSnr(w)  { osc(w, { freq: 330, glideTo: 290, type: 'sine', dur: 0.12, gain: 0.45, dest: drumBus });
+                    nz(w, { dur: 0.05, type: 'bandpass', freq: 2200, q: 1.2, gain: 0.3, dest: drumBus }); }
+function dHat(w)  { nz(w, { dur: 0.05, a: 0.012, type: 'bandpass', freq: 6500, q: 1.3, gain: 0.08, dest: drumBus }); }
+function dClave(w){ osc(w, { freq: 2500, type: 'sine', dur: 0.06, a: 0.001, gain: 0.2, dest: drumBus }); }
+
+const DRUMS = [
+  { name: 'grid',  kick:'x.......x.......x.......x.......',
+                   snr :'....x.......x.......x.......x...',
+                   hat :'x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.',
+                   clv :'................................' },
+  { name: 'pulse', kick:'x...x...x...x...x...x...x...x...',
+                   snr :'....x.......x.......x.......x...',
+                   hat :'..x...x...x...x...x...x...x...x.',
+                   clv :'..............x...............x.' },
+  { name: 'clave', kick:'x.....x...x.....x.....x...x.....',
+                   snr :'....x.......x.......x.......x...',
+                   hat :'x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.',
+                   clv :'..x.......x...x...x.......x...x.' },
+  { name: 'wide',  kick:'x...............x...............',
+                   snr :'........x...............x.......',
+                   hat :'....x.......x.......x.......x...',
+                   clv :'................................' },
+];
+let beatOn = true, beatIdx = 0;
+
+// 足した伴奏（pad-band.js。2026-11-07 新旧を聞き比べて Jin が新を選んだ）。ドラムだけでベースと和音がなかった。
+// 音階 A B C# E F# に合わせ、和音は Aadd9（A2 E3 B3 C#4）、ベースは和音の音とペンタの音だけを歩く
+const band = PadBand.create({
+  bpm: BPM,
+  chord: { freqs: [110.00, 164.81, 246.94, 277.18], type: 'triangle', cut: 1300, peak: 0.09 },
+  bass: { notes: [55.00, 82.41, 110.00, 92.50, 69.30, 61.74], type: 'sawtooth', cut: 360, gain: 0.32,   // A1 E2 A2 F#2 C#2 B1
+    //      1拍目          2拍目          3拍目          4拍目
+    line: [0,-1,-1,0,  -1,-1,1,-1,  0,-1,-1,3,  -1,-1,1,-1,
+           0,-1,-1,0,  -1,-1,4,-1,  1,-1,-1,3,  -1,5,-1,-1] },
+});
+
+/* ============================================================
+   3. トランスポート
+   ============================================================ */
+let transportStart = 0, nextStepTime = 0, nextStep = 0;
+const stepDur = () => 60 / BPM / 4;
+
+function scheduler() {
+  if (!audio) return;
+  while (nextStepTime < audio.currentTime + 0.12) {
+    fireStep(nextStep, nextStepTime);
+    nextStepTime += stepDur();
+    nextStep++;
+  }
+}
+
+function fireStep(step, when) {
+  const s = ((step % CYCLE) + CYCLE) % CYCLE;
+  if (beatOn) {
+    const p = DRUMS[beatIdx];
+    if (p.kick[s] === 'x') { dKick(when); tick(when, 'kick'); }
+    if (p.snr[s]  === 'x') { dSnr(when);  tick(when, 'snr'); }
+    if (p.hat[s]  === 'x') dHat(when);
+    if (p.clv[s]  === 'x') dClave(when);
+    band.step(audio, limiter, step, when);
+  }
+  // 8分ごとに図形の姿勢を1段送る。ここで画面が拍に噛む
+  if (s % 2 === 0) tick(when, 'step');
+  // 1小節ごとに、いちばん古い図形が奥へ退がる
+  if (s % 16 === 0) tick(when, 'bar');
+}
+
+function tick(when, kind) {
+  const ms = Math.max(0, (when - audio.currentTime) * 1000);
+  setTimeout(() => {
+    if (kind === 'kick') { kickPulse = 1; }
+    else if (kind === 'snr') { snrPulse = 1; }
+    else if (kind === 'step') { stepPhase++; for (const s of shapes) s.phase++; }
+    else if (kind === 'bar') { barPhase++; }
+  }, ms);
+}
+
+/* ============================================================
+   4. 図形
+   ------------------------------------------------------------
+   置いた位置ではなく、構図の格子（6×10）の上に置かれる。
+   拍ごとに姿勢が1段送られるので、動きが必ず音に噛む。
+   ============================================================ */
+const GX = 6, GY = 10;
+const shapes = [];
+let stepPhase = 0, barPhase = 0;
+
+const KINDS = [
+  ['bar', 'block', 'halfblock', 'wedge'],     // 左列: 面
+  ['disc', 'ring', 'halfdisc', 'quarter'],    // 中列: 円
+  ['rule', 'cross', 'ticks', 'diag'],         // 右列: 線
+];
+
+function addShape(idx) {
+  const col = colOf(idx), row = rowOf(idx);
+  const fam = KINDS[col];
+  const s = {
+    col, row,
+    kind: fam[(Math.random() * fam.length) | 0],
+    gx: (Math.random() * GX) | 0,
+    gy: (Math.random() * GY) | 0,
+    span: 1 + ((Math.random() * (col === 0 ? 3 : 2)) | 0),
+    hi: (Math.random() * 4) | 0,               // 何番目の版の色か
+    phase: 0,
+    born: now,
+    seed: Math.random() * 1000,
+    // 拍ごとに送られる姿勢の型
+    swing: (Math.random() * 4) | 0,
+  };
+  shapes.push(s);
+  if (shapes.length > MAX_SHAPES) shapes.shift();
+  return s;
+}
+
+// 全部いっせいに組み替える
+function shiftAll() {
+  for (const s of shapes) {
+    s.gx = (Math.random() * GX) | 0;
+    s.gy = (Math.random() * GY) | 0;
+    s.hi = (Math.random() * 4) | 0;
+    s.swing = (Math.random() * 4) | 0;
+    s.born = now;
+  }
+  if (audio) {
+    nz(audio.currentTime, { dur: 0.18, type: 'highpass', freq: 2000, gain: 0.16 });
+    osc(audio.currentTime, { freq: 660, glideTo: 1320, type: 'square', dur: 0.10, gain: 0.10 });
+  }
+  showToast('shift');
+}
+
+/* ============================================================
+   5. 描画
+   ============================================================ */
+const canvas = document.getElementById('stage');
+const ctx = canvas.getContext('2d');
+let W = 0, H = 0, DPR = 1, R = 1;
+let now = 0, level = 0, kickPulse = 0, snrPulse = 0;
+const padHeat = new Float32Array(PADS);
+
+function resize() {
+  DPR = Math.min(window.devicePixelRatio || 1, 2);
+  W = canvas.width = Math.floor(innerWidth * DPR);
+  H = canvas.height = Math.floor(innerHeight * DPR);
+  R = Math.min(W, H);
+  canvas.style.width = innerWidth + 'px';
+  canvas.style.height = innerHeight + 'px';
+}
+window.addEventListener('resize', resize);
+resize();
+
+const cellW = () => window.padGrid.cellW(W, H), cellH = () => window.padGrid.cellH(W, H);
+const uW = () => W / GX, uH = () => H / GY;
+
+function readAudio() {
+  if (!analyser) return;
+  analyser.getFloatTimeDomainData(wave);
+  let peak = 0;
+  for (let i = 0; i < wave.length; i += 4) { const a = wave[i] < 0 ? -wave[i] : wave[i]; if (a > peak) peak = a; }
+  level += (peak - level) * (peak > level ? 0.5 : 0.06);
+}
+
+// 拍で送られる姿勢。ぬるっと動かさず、段で切り替える
+function pose(s) {
+  const p = (s.phase + s.seed) | 0;
+  if (s.swing === 0) return { ox: 0, oy: 0, rot: 0, sc: 1 };
+  if (s.swing === 1) return { ox: (p % 2) * uW() * 0.16, oy: 0, rot: 0, sc: 1 };
+  if (s.swing === 2) return { ox: 0, oy: (p % 2) * uH() * 0.14, rot: 0, sc: 1 };
+  if (s.swing === 3) return { ox: 0, oy: 0, rot: (p % 4) * Math.PI / 2, sc: 1 };
+  return { ox: 0, oy: 0, rot: 0, sc: 1 };
+}
+
+function drawShape(s, depth) {
+  const P = pal();
+  const col = P.inks[s.hi % P.inks.length];
+  const po = pose(s);
+
+  // 新しいものが手前。古いほど奥へ退がって少し縮む
+  const back = Math.min(0.34, depth * 0.045);
+  const sc = 1 - back;
+  const cx = (s.gx + s.span / 2) * uW() + po.ox;
+  const cy = (s.gy + 0.5) * uH() + po.oy;
+  const w = uW() * s.span * sc;
+  const h = uH() * sc;
+
+  // 置かれた直後だけ、拡大しながら入ってくる
+  const age = now - s.born;
+  const inT = Math.min(1, age / 0.16);
+  const grow = 0.72 + 0.28 * (1 - Math.pow(1 - inT, 3));
+
+  ctx.save();
+  ctx.translate(cx, cy);
+  ctx.rotate(po.rot);
+  ctx.scale(grow, grow);
+  ctx.fillStyle = `rgb(${col})`;
+  ctx.strokeStyle = `rgb(${col})`;
+
+  const k = s.kind;
+  if (k === 'bar') {
+    ctx.fillRect(-w / 2, -h * 0.17, w, h * 0.34);
+  } else if (k === 'block') {
+    ctx.fillRect(-w / 2, -h / 2, w, h);
+  } else if (k === 'halfblock') {
+    ctx.fillRect(-w / 2, -h / 2, w / 2, h);
+  } else if (k === 'wedge') {
+    ctx.beginPath();
+    ctx.moveTo(-w / 2, h / 2); ctx.lineTo(w / 2, h / 2); ctx.lineTo(-w / 2, -h / 2);
+    ctx.closePath(); ctx.fill();
+  } else if (k === 'disc') {
+    ctx.beginPath(); ctx.arc(0, 0, Math.min(w, h) * 0.46, 0, 6.2832); ctx.fill();
+  } else if (k === 'ring') {
+    ctx.lineWidth = Math.min(w, h) * 0.17;
+    ctx.beginPath(); ctx.arc(0, 0, Math.min(w, h) * 0.38, 0, 6.2832); ctx.stroke();
+  } else if (k === 'halfdisc') {
+    ctx.beginPath(); ctx.arc(0, 0, Math.min(w, h) * 0.46, Math.PI, 0); ctx.closePath(); ctx.fill();
+  } else if (k === 'quarter') {
+    const r = Math.min(w, h) * 0.5;
+    ctx.beginPath(); ctx.moveTo(-r, r); ctx.arc(-r, r, r * 1.6, -Math.PI / 2, 0); ctx.closePath(); ctx.fill();
+  } else if (k === 'rule') {
+    ctx.lineWidth = 3.2 * DPR;
+    ctx.beginPath(); ctx.moveTo(-w / 2, 0); ctx.lineTo(w / 2, 0); ctx.stroke();
+  } else if (k === 'cross') {
+    ctx.lineWidth = 3.2 * DPR;
+    ctx.beginPath();
+    ctx.moveTo(-w / 2, 0); ctx.lineTo(w / 2, 0);
+    ctx.moveTo(0, -h / 2); ctx.lineTo(0, h / 2);
+    ctx.stroke();
+  } else if (k === 'ticks') {
+    ctx.lineWidth = 2.6 * DPR;
+    const n = 7;
+    ctx.beginPath();
+    for (let i = 0; i < n; i++) {
+      const x = -w / 2 + (i + 0.5) * (w / n);
+      ctx.moveTo(x, -h * 0.28); ctx.lineTo(x, h * 0.28);
+    }
+    ctx.stroke();
+  } else {
+    ctx.lineWidth = 3.2 * DPR;
+    ctx.beginPath(); ctx.moveTo(-w / 2, h / 2); ctx.lineTo(w / 2, -h / 2); ctx.stroke();
+  }
+  ctx.restore();
+}
+
+/* --- 27マスの気配。刷り物なので線は引かず、押した所だけ沈む --- */
+function drawPads() {
+  const P = pal();
+  for (let i = 0; i < PADS; i++) {
+    const v = padHeat[i];
+    if (v > 0.01) padHeat[i] = v * 0.88; else { padHeat[i] = 0; continue; }
+    ctx.fillStyle = `rgba(${P.ink},${0.07 * v})`;
+    ctx.fillRect(window.padGrid.cellX(i, W, H), window.padGrid.cellY(i, W, H), cellW(), cellH());
+  }
+}
+
+/* ============================================================
+   6. メインループ
+   ============================================================ */
+function draw(ts) {
+  requestAnimationFrame(draw);
+  now = ts / 1000;
+  readAudio();
+  kickPulse *= 0.86; snrPulse *= 0.84;
+
+  const P = pal();
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  ctx.fillStyle = `rgb(${P.bg})`;
+  ctx.fillRect(0, 0, W, H);
+
+  // キックのとき、地ごと僅かに沈む。ぬるっとせず一段で戻る
+  const push = kickPulse > 0.35 ? 1 : 0;
+  ctx.setTransform(1, 0, 0, 1, 0, push * 3 * DPR);
+
+  drawPads();
+  for (let i = 0; i < shapes.length; i++) drawShape(shapes[i], shapes.length - 1 - i);
+
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+
+  // スネアで、画面の下から細い帯が1本差す
+  if (snrPulse > 0.2) {
+    ctx.fillStyle = `rgb(${P.inks[1]})`;
+    ctx.fillRect(0, H - 10 * DPR * snrPulse, W, 10 * DPR * snrPulse);
+  }
+  // 拍の位置を、上端の目盛りで示す
+  const s = ((nextStep - 1) % CYCLE + CYCLE) % CYCLE;
+  ctx.fillStyle = `rgba(${P.ink},0.22)`;
+  const tw = W / CYCLE;
+  ctx.fillRect(s * tw, 0, tw, 3 * DPR);
+
+  updateBar();
+}
+
+/* ============================================================
+   7. 入力
+   ============================================================ */
+let lastUI = 0;
+const pointers = new Map();
+const held = new Map();
+function markUI() { lastUI = performance.now(); }
+
+function cellFrom(x, y) {
+  return window.padGrid.at(x * DPR, y * DPR, W, H);
+}
+
+function padDown(key, idx) {
+  if (idx < 0 || idx >= PADS) return;
+  initAudio();
+  if (audio.state === 'suspended' || audio.state === 'interrupted') audio.resume();
+  padUp(key);
+  padHeat[idx] = 1;
+
+  if (idx === PAL_PAD) { cyclePal(); return; }
+
+  addShape(idx);
+  const when = audio.currentTime + 0.012;
+  VOICE[colOf(idx)](when, noteOf(idx), 1.0);
+  held.set(key, holdVoice(when, idx));
+}
+
+function padUp(key) {
+  const n = held.get(key);
+  if (!n) return;
+  held.delete(key);
+  if (audio) release(n, audio.currentTime);
+}
+
+canvas.addEventListener('pointerdown', e => {
+  markUI();
+  const c = cellFrom(e.clientX, e.clientY);
+  pointers.set(e.pointerId, c);
+  if (c >= 0) padDown(e.pointerId, c);
+});
+canvas.addEventListener('pointermove', e => {
+  if (e.clientY < 74) markUI();
+  if (!pointers.has(e.pointerId)) return;
+  const c = cellFrom(e.clientX, e.clientY);
+  if (c >= 0 && c !== pointers.get(e.pointerId)) { pointers.set(e.pointerId, c); padDown(e.pointerId, c); }
+});
+['pointerup', 'pointercancel'].forEach(t =>
+  window.addEventListener(t, e => { pointers.delete(e.pointerId); padUp(e.pointerId); }));
+
+window.addEventListener('keydown', e => {
+  if (e.repeat) return;
+  markUI();
+  const i = KEYS.indexOf(e.key.toLowerCase());
+  if (i >= 0) { e.preventDefault(); padDown('k' + i, i); return; }
+  if (e.key === 'b') cycleBeat();
+  else if (e.key === 's') shiftAll();
+  else if (e.key === 'c') clearAll();
+});
+window.addEventListener('keyup', e => {
+  const i = KEYS.indexOf(e.key.toLowerCase());
+  if (i >= 0) padUp('k' + i);
+});
+
+/* ============================================================
+   8. コントロール
+   ============================================================ */
+const bar = document.getElementById('bar');
+function updateBar() { bar.classList.toggle('hidden', performance.now() - lastUI >= 3600); }
+['pointerdown', 'pointermove'].forEach(ev => bar.addEventListener(ev, markUI));
+
+let toastT = null;
+function showToast(m) {
+  const t = document.getElementById('toast');
+  t.textContent = m; t.classList.add('show');
+  clearTimeout(toastT);
+  toastT = setTimeout(() => t.classList.remove('show'), 1300);
+}
+
+function cycleBeat() {
+  if (!beatOn) { beatOn = true; beatIdx = 0; }
+  else if (beatIdx < DRUMS.length - 1) beatIdx++;
+  else beatIdx = 0;   // 止める段はない: 一周したら先頭へ
+  const b = document.getElementById('btnBeat');
+  b.textContent = beatOn ? DRUMS[beatIdx].name : 'beat';
+  b.classList.toggle('on', beatOn);
+  showToast(DRUMS[beatIdx].name);
+}
+function cyclePal() {
+  palIdx = (palIdx + 1) % PALETTES.length;
+  document.querySelector('meta[name=theme-color]').setAttribute('content', `rgb(${pal().bg})`);
+  document.body.style.background = `rgb(${pal().bg})`;
+  if (audio) osc(audio.currentTime, { freq: 880, type: 'square', dur: 0.05, gain: 0.08 });
+  showToast(pal().name);
+}
+function clearAll() { shapes.length = 0; showToast('clear'); }
+
+document.getElementById('btnPage').onclick = () => { location.href = 'page8.html'; };
+document.getElementById('btnBeat').onclick  = () => { markUI(); cycleBeat(); };
+document.getElementById('btnShift').onclick = () => { markUI(); shiftAll(); };
+document.getElementById('btnClr').onclick   = () => { markUI(); clearAll(); };
+
+/* --- 起動 ---------------------------------------------------- */
+const intro = document.getElementById('intro');
+intro?.addEventListener('pointerdown', e => {
+  e.preventDefault();
+  intro.classList.add('gone');
+  markUI();
+  initAudio();
+  if (audio.state === 'suspended' || audio.state === 'interrupted') audio.resume();
+}, { once: true });
+
+document.getElementById('btnBeat').textContent = DRUMS[0].name;
+requestAnimationFrame(draw);
+</script>
+</body>
+</html>

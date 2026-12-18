@@ -1,0 +1,605 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<script src="pad-frame.js?v=9"></script>
+<title>Pix Pad / page 20</title>
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="theme-color" content="#f1f1ee">
+<meta name="format-detection" content="telephone=no">
+<meta name="description" content="Reef — sharks, turtles and rays drawn in characters">
+<style>
+  html, body {
+    margin: 0; padding: 0; width: 100%; height: 100%;
+    background: #f1f1ee; overflow: hidden;
+    -webkit-user-select: none; user-select: none;
+    -webkit-tap-highlight-color: transparent;
+    overscroll-behavior: none; touch-action: none;
+    font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  }
+  #stage { position: fixed; inset: 0; display: block; width: 100%; height: 100%; }
+  #bar {
+    position: fixed; top: 0; left: 0; right: 0;
+    display: flex; gap: 6px; padding: 8px;
+    padding-top: calc(8px + env(safe-area-inset-top));
+    justify-content: center; flex-wrap: wrap; z-index: 10;
+    transition: opacity .35s ease;
+  }
+  #bar.hidden { opacity: 0; pointer-events: none; }
+  #bar button {
+    border: 1px solid #0000002a; border-radius: 0; background: #ffffffaa; color: #333;
+    font: inherit; font-size: 13px; line-height: 1; padding: 10px 12px; min-width: 42px; cursor: pointer;
+  }
+  #bar button.on { background: #333; color: #f1f1ee; }
+  #hint {
+    position: fixed; inset: 0; z-index: 20; display: flex; align-items: center; justify-content: center;
+    background: #f1f1ee; color: #8a8f94; font-size: 14px; letter-spacing: .3em;
+  }
+  #hint.gone { display: none; }
+  #toast {
+    position: fixed; left: 50%; bottom: calc(30px + env(safe-area-inset-bottom)); transform: translateX(-50%);
+    background: #333d; color: #f1f1ee; font-size: 13px; padding: 8px 15px;
+    opacity: 0; transition: opacity .3s ease; z-index: 15; pointer-events: none;
+  }
+  #toast.show { opacity: 1; }
+</style>
+</head>
+<body>
+<canvas id="stage"></canvas>
+
+<div id="bar" class="hidden">
+  <button id="btnMode" title="描き方">tile</button>
+  <button id="btnBeat" title="伴奏の濃さ" class="on">beat 2</button>
+  <button id="btnRev" title="残響">rev</button>
+  <button id="btnClr" title="水槽をもどす">clr</button>
+</div>
+
+<div id="hint">touch the reef</div>
+<div id="toast"></div>
+
+<script src="wave-presets.js?v=3"></script>
+<script src="wave-audio.js?v=6"></script>
+<script>
+"use strict";
+/*
+  wave:grid page 20 — 巡 (reef)
+
+  明るい水槽を、文字のマス目だけで描く。サメ・ウミガメ・エイを裏のキャンバスに色付きの影として描き、
+  マスごとの色と濃さを「薄い四角＋濃さに応じた文字」に置き換えて表示する（page13 tide は波の高さを文字にした。
+  こちらは生き物の形を文字にする）。page18 aquarium のドット絵の小魚とは逆に、少数の大きな生き物をゆっくり見せる。
+
+  ・段 = 生き物と音の高さ。上3段=エイ（高い）／中3段=ウミガメ／下3段=サメ（低い）。
+  ・列 = 体の大きさ。外（列0）は1オクターブ下で大きく、内（列2）は小さい。3種×3サイズの9匹が水槽に入れる。
+  ・押すと、その場所から生き物の色の波紋が文字で広がり、エサが落ちる。その段・列の生き物が
+    いなければ画面の外から泳いでくる。呼ばれた生き物はその場でひと搔き（サメは尾を振り、カメは前ヒレ、エイは翼）。
+  ・長押しすると、その生き物が指のまわりを回り、8分音符ごとに波紋が出続ける。
+  ・ひれの動きは伴奏の拍に合わせる（サメの尾=4分、エイの翼=2分、カメのヒレ=1小節で1かき）。
+  ・キックの拍で砂から泡が上がり、水面の光がわずかに強まる。
+  ・左下=描き方（tile → ink → block）、中下=伴奏の濃さ、右下=色（白砂→深海→夕凪→墨）。
+*/
+
+/* ============================================================ 0. 定数 */
+const COLS = 3, ROWS = 9, PADS = COLS * ROWS;
+// 横長の窓（iPhone Duo の内側の横持ち・机の形の下半分）では 9列×3段に倒す（右へ90度。1段目が右端）。
+// 画面上の位置は pad-frame.js の padGrid に任せる。番号と音の対応は変えない
+window.padGridTurns = true;
+// 生き物は窓の中を自由に泳ぐので、マスの位置（光・波紋・餌）だけを倒す
+const WORLD_PAD = PADS - 1;
+const KEYS = ['1','2','3','4','5','6','7','8','9',
+              'q','w','e','r','t','y','u','i','o',
+              'a','s','d','f','g','h','z','x','c'];
+const colOf = i => i % COLS;
+const rowOf = i => (i / COLS) | 0;
+const speciesOf = i => { const r = rowOf(i); return r < 3 ? 0 : r < 6 ? 1 : 2; };   // 0 エイ / 1 カメ / 2 サメ
+
+const RAMP = '.,:;-=+*#%@';
+const rand = (a, b) => a + Math.random() * (b - a);
+const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+const wrapAngle = a => Math.atan2(Math.sin(a), Math.cos(a));
+const hex = h => [parseInt(h.slice(1, 3), 16), parseInt(h.slice(3, 5), 16), parseInt(h.slice(5, 7), 16)];
+
+// size = 短辺に対する体長、cycle = ひと搔きにかける16分音符の数（伴奏の拍に合わせる）
+const KIND = [
+  { name: 'ray',    size: 0.30, speed: 0.07, turn: 0.50, cycle: 8,  tail: 0.9,  ring: '#8c7a58' },
+  { name: 'turtle', size: 0.22, speed: 0.06, turn: 0.55, cycle: 16, tail: 0.45, ring: '#62804a' },
+  { name: 'shark',  size: 0.44, speed: 0.10, turn: 0.60, cycle: 4,  tail: 0.55, ring: '#4a6c90' },
+];
+const SIZE = [1.22, 1.0, 0.76];         // 列0（低い音）ほど大きい
+
+/* ============================================================ 1. 色
+   生き物は「白砂」の色で裏に描き、表に出すときにパレットごとの変換をかける。
+   深海だけは暗い背景なので、四角を背景寄りに、文字を明るくして読ませる。 */
+const PALETTES = [
+  { name: '白砂', bg: [241, 241, 238], glow: [255, 255, 255], grid: 'rgba(0,0,0,0.035)',        dark: false },
+  { name: '深海', bg: [6, 16, 28],     glow: [34, 78, 120],   grid: 'rgba(140,200,255,0.05)',   dark: true, tint: [150, 200, 235], tintAmt: 0.3 },
+  { name: '夕凪', bg: [244, 232, 214], glow: [255, 247, 234], grid: 'rgba(90,50,0,0.05)',       dark: false, tint: [150, 90, 40], tintAmt: 0.3 },
+  { name: '墨',   bg: [234, 234, 230], glow: [252, 252, 250], grid: 'rgba(0,0,0,0.045)',        dark: false, mono: true },
+];
+let palIdx = 0;
+const pal = () => PALETTES[palIdx];
+function tf(r, g, b) {
+  const p = pal();
+  if (p.mono) { const l = 0.3 * r + 0.59 * g + 0.11 * b; return [l, l, l]; }
+  if (p.tint) { const k = p.tintAmt; return [r + (p.tint[0] - r) * k, g + (p.tint[1] - g) * k, b + (p.tint[2] - b) * k]; }
+  return [r, g, b];
+}
+const mix = (a, b, k) => [a[0] + (b[0] - a[0]) * k, a[1] + (b[1] - a[1]) * k, a[2] + (b[2] - a[2]) * k];
+const rgba = (c, a) => `rgba(${c[0] | 0},${c[1] | 0},${c[2] | 0},${a})`;
+// 泡・航跡・エサなど、文字だけで出す小物の色（パレット変換後）
+function inkOf(h) { const c = tf(...hex(h)); return pal().dark ? mix(c, [255, 255, 255], 0.45) : c; }
+
+const MODES = ['tile', 'ink', 'block'];
+let modeIdx = 0;
+
+/* ============================================================ 2. 音 — wave-audio.js に委譲（音色は wave-presets.js の 20） */
+let audioReady = false, grooveLv = 2;
+function initAudio() {
+  WaveAudio.init();
+  WaveAudio.resume();
+  if (audioReady) return;
+  audioReady = true;
+  WaveAudio.setGroove(grooveLv);
+  WaveAudio.onStep(onStep);
+}
+// 長押し中は8分音符ごとに、押している場所から波紋を出し続ける（音が鳴る拍に合わせて setTimeout で出す）
+function onStep(s16, when) {
+  if (s16 % 2) return;
+  const ac = WaveAudio.ctx; if (!ac) return;
+  const ms = Math.max(0, (when - ac.currentTime) * 1000);
+  for (const h of holds.values()) setTimeout(() => addRing(h.x, h.y, h.sp, h.col, 0.6), ms);
+}
+// 拍の位置（16分音符単位）。音が始まる前は時計から作り、ひれが止まらないようにする
+const BPM_FALLBACK = 84;
+function beatPos() { return audioReady ? WaveAudio.stepFloat() : now * BPM_FALLBACK / 15; }
+
+/* ============================================================ 3. キャンバス */
+const canvas = document.getElementById('stage');
+const ctx = canvas.getContext('2d');
+const off = document.createElement('canvas'), octx = off.getContext('2d', { willReadFrequently: true });
+const bgc = document.createElement('canvas'), bctx = bgc.getContext('2d');
+let W = 0, H = 0, DPR = 1, U = 1, CELL = 8, GC = 1, GR = 1;
+let now = 0, flash = 0;
+const padHeat = new Float32Array(PADS);
+
+function resize() {
+  DPR = Math.min(window.devicePixelRatio || 1, 2);
+  W = window.innerWidth; H = window.innerHeight; U = Math.min(W, H);
+  canvas.width = Math.floor(W * DPR); canvas.height = Math.floor(H * DPR);
+  // マス: スマホ幅でおよそ56マス。これより細かいと文字が潰れ、粗いと生き物の形が読めない
+  CELL = Math.max(7, Math.round(U / 56));
+  GC = Math.ceil(W / CELL); GR = Math.ceil(H / CELL);
+  off.width = GC; off.height = GR;
+  bgc.width = canvas.width; bgc.height = canvas.height;
+  buildBg();
+}
+function buildBg() {
+  const p = pal();
+  bctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+  bctx.fillStyle = rgba(p.bg, 1); bctx.fillRect(0, 0, W, H);
+  const gr = bctx.createRadialGradient(W / 2, H * 0.42, 0, W / 2, H * 0.42, Math.max(W, H) * 0.7);
+  gr.addColorStop(0, rgba(p.glow, p.dark ? 0.5 : 0.95)); gr.addColorStop(1, rgba(p.glow, 0));
+  bctx.fillStyle = gr; bctx.fillRect(0, 0, W, H);
+  bctx.strokeStyle = p.grid; bctx.lineWidth = 1; bctx.beginPath();
+  for (let x = 0; x <= W; x += CELL) { bctx.moveTo(x + .5, 0); bctx.lineTo(x + .5, H); }
+  for (let y = 0; y <= H; y += CELL) { bctx.moveTo(0, y + .5); bctx.lineTo(W, y + .5); }
+  bctx.stroke();
+}
+window.addEventListener('resize', resize);
+resize();
+
+const padW = () => window.padGrid.cellW(W, H), padH = () => window.padGrid.cellH(W, H);
+
+/* ============================================================ 4. 生き物 */
+const creatures = [];
+function sizeOf(c) { return KIND[c.sp].size * U * SIZE[c.col]; }
+function newTarget(c) { c.tx = rand(0.1, 0.9) * W; c.ty = rand(0.12, 0.88) * H; c.tt = 0; }
+function findCreature(sp, col) { return creatures.find(c => c.sp === sp && c.col === col); }
+function spawn(sp, col, fromEdge) {
+  const c = { sp, col, x: rand(0.15, 0.85) * W, y: rand(0.2, 0.8) * H, ang: rand(-Math.PI, Math.PI),
+              off: rand(0, 6.28), extra: 0, kick: 0, burst: 0, food: null, hold: null, wakeT: 0, seed: rand(0, 100), tt: 0 };
+  if (fromEdge) {
+    const left = Math.random() < 0.5, s = sizeOf(c);
+    c.x = left ? -s * 0.6 : W + s * 0.6; c.y = rand(0.2, 0.8) * H; c.ang = left ? 0 : Math.PI;
+  }
+  newTarget(c);
+  creatures.push(c);
+  // 大きい個体を手前に描く
+  creatures.sort((a, b) => sizeOf(a) - sizeOf(b));
+  return c;
+}
+function seed() {
+  creatures.length = 0; rings.length = 0; foods.length = 0;
+  spawn(2, 1); spawn(1, 1); spawn(0, 0);
+}
+
+function updateCreature(c, dt) {
+  const k = KIND[c.sp];
+  if (c.food && !c.food.alive) c.food = null;
+  let tx = c.tx, ty = c.ty;
+  c.tt += dt;
+  if (c.hold) {
+    // 長押し中: 指のまわりを楕円に回る
+    const R = sizeOf(c) * 0.55, a = now * 0.9 + c.seed;
+    tx = c.hold.x + Math.cos(a) * R; ty = c.hold.y + Math.sin(a) * R * 0.6;
+  } else if (c.food) {
+    tx = c.food.x; ty = c.food.y;
+    if (Math.hypot(tx - c.x, ty - c.y) < sizeOf(c) * 0.3) {
+      c.food.alive = false; c.food = null; c.burst = 1; c.kick = Math.max(c.kick, 0.6);
+      for (let i = 0; i < 4; i++) bubbles.push({ x: c.x + rand(-8, 8), y: c.y + rand(-8, 8), vy: rand(20, 40), life: 0, max: rand(0.8, 1.6) });
+      newTarget(c);
+    }
+  } else if (Math.hypot(tx - c.x, ty - c.y) < U * 0.12 || c.tt > 14) newTarget(c);
+
+  const turn = k.turn * (c.hold || c.food ? 1.7 : 1);
+  c.ang += clamp(wrapAngle(Math.atan2(ty - c.y, tx - c.x) - c.ang), -turn * dt, turn * dt);
+  c.ang += Math.sin(now * 0.35 + c.seed) * 0.08 * dt;
+  const sp = k.speed * U * SIZE[c.col] * (1 + c.burst) * (c.food || c.hold ? 1.5 : 1);
+  c.burst = Math.max(0, c.burst - dt * 0.8);
+  c.x += Math.cos(c.ang) * sp * dt; c.y += Math.sin(c.ang) * sp * dt;
+  // ひと搔き: 押された直後だけ、拍の動きに上乗せして速く大きく動かす
+  c.extra += dt * c.kick * Math.PI * 4;
+  c.kick = Math.max(0, c.kick - dt * 1.4);
+
+  c.wakeT -= dt;
+  if (c.wakeT <= 0) {
+    c.wakeT = c.sp === 2 ? 0.07 : 0.14;
+    const back = sizeOf(c) * k.tail;
+    wake.push({ x: c.x - Math.cos(c.ang) * back + rand(-4, 4), y: c.y - Math.sin(c.ang) * back + rand(-4, 4), life: 0, max: rand(1.2, 2.2) });
+  }
+}
+function phaseOf(c) { return beatPos() / KIND[c.sp].cycle * Math.PI * 2 + c.off + c.extra; }
+
+// サメ（上から見た図）: 背骨に沿って波を送り、幅のプロファイルで輪郭を作る
+function drawShark(g, L, ph, amp) {
+  const N = 16, pts = [], nrm = [], left = [], right = [];
+  const width = s => s < 0.18 ? 0.1 * Math.sqrt(s / 0.18) : s < 0.3 ? 0.1 : 0.1 * (1 - Math.pow((s - 0.3) / 0.7, 1.2) * 0.88);
+  for (let i = 0; i <= N; i++) {
+    const s = i / N;
+    pts.push([L * 0.5 - s * L, Math.sin(ph - s * 3.4) * L * 0.075 * amp * Math.pow(s, 1.5) + Math.sin(ph) * L * 0.008]);
+  }
+  for (let i = 0; i <= N; i++) {
+    const a = pts[Math.max(0, i - 1)], b = pts[Math.min(N, i + 1)];
+    let tx = b[0] - a[0], ty = b[1] - a[1]; const l = Math.hypot(tx, ty) || 1; tx /= l; ty /= l;
+    const n = [-ty, tx]; nrm.push(n);
+    const w = width(i / N) * L;
+    left.push([pts[i][0] + n[0] * w, pts[i][1] + n[1] * w]);
+    right.push([pts[i][0] - n[0] * w, pts[i][1] - n[1] * w]);
+  }
+  g.fillStyle = '#56636f';
+  for (const sg of [1, -1]) {
+    const i = 5, n = nrm[i], sway = Math.sin(ph * 0.5) * 0.02 * L;
+    const tip = [pts[i + 1][0] + sg * n[0] * L * 0.3 - L * 0.13, pts[i + 1][1] + sg * n[1] * L * 0.3 + sway];
+    const e = sg > 0 ? left : right;
+    g.beginPath(); g.moveTo(...e[i]); g.lineTo(...tip); g.lineTo(...e[i + 2]); g.closePath(); g.fill();
+  }
+  const e = pts[N], p = pts[N - 1], n = nrm[N];
+  let bx = e[0] - p[0], by = e[1] - p[1]; const bl = Math.hypot(bx, by) || 1; bx /= bl; by /= bl;
+  g.fillStyle = '#4b5763'; g.beginPath();
+  g.moveTo(pts[N - 2][0] + n[0] * L * 0.02, pts[N - 2][1] + n[1] * L * 0.02);
+  g.lineTo(e[0] + bx * L * 0.15 + n[0] * L * 0.16, e[1] + by * L * 0.15 + n[1] * L * 0.16);
+  g.lineTo(e[0] + bx * L * 0.03, e[1] + by * L * 0.03);
+  g.lineTo(e[0] + bx * L * 0.11 - n[0] * L * 0.11, e[1] + by * L * 0.11 - n[1] * L * 0.11);
+  g.lineTo(pts[N - 2][0] - n[0] * L * 0.02, pts[N - 2][1] - n[1] * L * 0.02);
+  g.closePath(); g.fill();
+  g.fillStyle = '#617080'; g.beginPath(); g.moveTo(...left[0]);
+  for (let i = 1; i <= N; i++) g.lineTo(...left[i]);
+  for (let i = N; i >= 0; i--) g.lineTo(...right[i]);
+  g.closePath(); g.fill();
+  g.lineCap = 'round'; g.strokeStyle = '#3f4a56'; g.lineWidth = L * 0.06; g.beginPath(); g.moveTo(...pts[1]);
+  for (let i = 2; i <= 13; i++) g.lineTo(...pts[i]); g.stroke();
+  g.strokeStyle = '#2b333c'; g.lineWidth = L * 0.085; g.beginPath(); g.moveTo(...pts[5]); g.lineTo(...pts[7]); g.stroke();
+}
+
+// ウミガメ: 前ヒレを大きく羽ばたかせ、甲羅はほとんど揺らさない
+function drawTurtle(g, S, ph, amp) {
+  const sw = Math.sin(ph);
+  const flipper = (px, py, ang, len, wid) => {
+    g.save(); g.translate(px, py); g.rotate(ang); g.fillStyle = '#6d7856'; g.beginPath();
+    g.moveTo(0, -wid); g.quadraticCurveTo(len * 0.5, -wid * 1.4, len, 0); g.quadraticCurveTo(len * 0.45, wid * 0.7, 0, wid);
+    g.closePath(); g.fill(); g.restore();
+  };
+  for (const sg of [1, -1]) {
+    flipper(S * 0.2, sg * S * 0.28, sg * (1.95 - 0.65 * amp * sw), S * 0.72, S * 0.09);
+    flipper(-S * 0.36, sg * S * 0.2, sg * (2.6 - 0.25 * Math.sin(ph + 1.2)), S * 0.26, S * 0.07);
+  }
+  g.fillStyle = '#7b8763'; g.beginPath(); g.ellipse(S * 0.58, Math.sin(ph * 0.5) * S * 0.03, S * 0.16, S * 0.12, 0, 0, Math.PI * 2); g.fill();
+  g.fillStyle = '#5e5236'; g.beginPath(); g.ellipse(0, 0, S * 0.52, S * 0.42, 0, 0, Math.PI * 2); g.fill();
+  g.fillStyle = '#8b7a4e'; g.beginPath(); g.ellipse(S * 0.02, 0, S * 0.42, S * 0.32, 0, 0, Math.PI * 2); g.fill();
+  g.strokeStyle = '#4a3f28'; g.lineWidth = S * 0.04; g.beginPath();
+  g.moveTo(S * 0.36, 0); g.lineTo(-S * 0.38, 0);
+  for (const x of [S * 0.18, -S * 0.08, -S * 0.3]) { g.moveTo(x, -S * 0.3); g.lineTo(x, S * 0.3); }
+  g.stroke();
+}
+
+// エイ: 翼の端を前後にうねらせ、幅をゆっくり伸び縮みさせる
+function drawRay(g, S, ph, amp) {
+  const span = S * (0.6 + 0.08 * amp * Math.cos(ph));
+  const tipX = -S * 0.06 + S * 0.1 * amp * Math.sin(ph - 0.8);
+  // 尾: 0.4マス程度だと読み取りで途切れ、1.3マスだと太すぎた（2026-10-21 Jin）。約0.8マスで1マス幅の線として読ませる
+  const minW = CELL * 0.8;
+  g.strokeStyle = '#5a554b'; g.lineCap = 'round';
+  let px = -S * 0.3, py = 0;
+  for (let k = 1; k <= 14; k++) {
+    const u = k / 14, x = -S * 0.3 - u * S * 0.95, y = Math.sin(ph * 0.7 - u * 4) * S * 0.06 * u;
+    g.lineWidth = Math.max(minW, S * 0.03 * (1 - u)); g.beginPath(); g.moveTo(px, py); g.lineTo(x, y); g.stroke();
+    px = x; py = y;
+  }
+  g.fillStyle = '#7a7366'; g.beginPath(); g.moveTo(S * 0.36, 0);
+  g.quadraticCurveTo(S * 0.2, -span * 0.55, tipX, -span);
+  g.quadraticCurveTo(-S * 0.1, -span * 0.42, -S * 0.34, -S * 0.04);
+  g.lineTo(-S * 0.34, S * 0.04);
+  g.quadraticCurveTo(-S * 0.1, span * 0.42, tipX, span);
+  g.quadraticCurveTo(S * 0.2, span * 0.55, S * 0.36, 0);
+  g.fill();
+  g.fillStyle = '#6a6458'; g.beginPath(); g.ellipse(0, 0, S * 0.27, S * 0.1, 0, 0, Math.PI * 2); g.fill();
+  g.fillStyle = '#b3ad9e';
+  for (const sg of [1, -1]) { g.beginPath(); g.ellipse(-S * 0.04, sg * span * 0.42, S * 0.07, S * 0.04, 0, 0, Math.PI * 2); g.fill(); }
+}
+const DRAW = [drawRay, drawTurtle, drawShark];
+
+/* ============================================================ 5. 波紋・エサ・泡 */
+const rings = [], foods = [], wake = [], bubbles = [];
+const plankton = Array.from({ length: 36 }, () => ({ x: Math.random(), y: Math.random(), s: rand(0.004, 0.012), ph: rand(0, 6) }));
+function addRing(x, y, sp, col, strength = 1) {
+  rings.push({ x, y, born: now, sp, spd: U * [0.22, 0.3, 0.42][col], life: [2.4, 1.9, 1.4][col], str: strength });
+  if (rings.length > 28) rings.shift();
+}
+function dropFood(x, y, c) {
+  for (let i = 0; i < 3; i++) foods.push({ x: x + rand(-10, 10), y: y + rand(-10, 10), alive: true, life: 0 });
+  if (c && !c.hold) c.food = foods[foods.length - 1];
+}
+
+/* ============================================================ 6. 描画 */
+function drawOffscreen() {
+  octx.setTransform(1, 0, 0, 1, 0, 0); octx.clearRect(0, 0, GC, GR);
+  octx.setTransform(1 / CELL, 0, 0, 1 / CELL, 0, 0);
+  // 波紋: 生き物と同じマス目に乗せ、文字の輪として広げる
+  octx.lineWidth = CELL * 1.1;
+  for (const r of rings) {
+    const t = now - r.born, k = t / r.life;
+    if (k >= 1) continue;
+    octx.globalAlpha = Math.pow(1 - k, 1.5) * 0.85 * r.str;
+    octx.strokeStyle = KIND[r.sp].ring;
+    octx.beginPath(); octx.arc(r.x, r.y, Math.max(1, t * r.spd), 0, Math.PI * 2); octx.stroke();
+  }
+  octx.globalAlpha = 1;
+  for (const c of creatures) {
+    octx.save(); octx.translate(c.x, c.y); octx.rotate(c.ang);
+    DRAW[c.sp](octx, sizeOf(c), phaseOf(c), 1 + c.kick * 0.7);
+    octx.restore();
+  }
+}
+
+function render() {
+  const p = pal(), dark = p.dark, mode = MODES[modeIdx];
+  drawOffscreen();
+  const d = octx.getImageData(0, 0, GC, GR).data;
+
+  ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+  ctx.drawImage(bgc, 0, 0, W, H);
+
+  // 水面からの光のゆらぎ（上半分ほど強い）。キックで少し明るくなる
+  const cau = dark ? [120, 200, 255] : [255, 255, 255];
+  for (let gy = 0; gy < GR * 0.6; gy++) {
+    const depth = 1 - gy / (GR * 0.6);
+    for (let gx = 0; gx < GC; gx++) {
+      const v = Math.sin(gx * 0.33 + now * 0.8) + Math.sin(gy * 0.41 - now * 0.6) + Math.sin((gx - gy) * 0.21 + now * 1.1);
+      if (v < 2.1) continue;
+      ctx.fillStyle = rgba(cau, (v - 2.1) * depth * (dark ? 0.12 : 0.55) * (1 + flash));
+      ctx.fillRect(gx * CELL + 0.5, gy * CELL + 0.5, CELL - 1, CELL - 1);
+    }
+  }
+  // 押したマスの残り
+  for (let i = 0; i < PADS; i++) {
+    const v = padHeat[i]; if (v < 0.01) { padHeat[i] = 0; continue; }
+    padHeat[i] = v * 0.9;
+    ctx.fillStyle = dark ? `rgba(150,200,240,${0.06 * v})` : `rgba(40,60,80,${0.05 * v})`;
+    ctx.fillRect(window.padGrid.cellX(i, W, H), window.padGrid.cellY(i, W, H), padW(), padH());
+  }
+
+  ctx.font = `${mode === 'ink' ? 700 : 400} ${Math.round(CELL * (mode === 'ink' ? 0.95 : 0.78))}px ui-monospace, "SF Mono", Menlo, monospace`;
+  ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+  const tick = Math.floor(now * 7), white = [255, 255, 255];
+  for (let gy = 0; gy < GR; gy++) for (let gx = 0; gx < GC; gx++) {
+    const i = (gy * GC + gx) * 4, a = d[i + 3] / 255;
+    if (a < 0.06) continue;
+    const r0 = d[i], g0 = d[i + 1], b0 = d[i + 2];
+    const darkness = 1 - (0.3 * r0 + 0.59 * g0 + 0.11 * b0) / 255;
+    const c = tf(r0, g0, b0);
+    const x = gx * CELL, y = gy * CELL;
+    if (mode === 'block') {
+      ctx.fillStyle = rgba(dark ? mix(c, white, 0.15) : c, a * 0.9);
+      ctx.fillRect(x + 0.5, y + 0.5, CELL - 1, CELL - 1);
+      continue;
+    }
+    // 文字が少しずつ入れ替わる「ちらつき」
+    const n = ((gx * 73856093 ^ gy * 19349663 ^ tick * 83492791) >>> 0) % 3 - 1;
+    const gi = clamp(Math.round(darkness * a * 1.5 * (RAMP.length - 1)) + n, 0, RAMP.length - 1);
+    if (mode === 'tile' && a > 0.3) {
+      ctx.fillStyle = rgba(dark ? mix(c, p.bg, 0.55) : mix(c, white, 0.55), 0.85 * a);
+      ctx.fillRect(x + 0.5, y + 0.5, CELL - 1, CELL - 1);
+    }
+    ctx.fillStyle = rgba(dark ? mix(c, white, 0.55) : mix(c, [0, 0, 0], mode === 'ink' ? 0.35 : 0.5), a);
+    ctx.fillText(a > 0.3 ? RAMP[gi] : (a > 0.15 ? ':' : '.'), x + CELL / 2, y + CELL / 2);
+  }
+
+  const snap = v => Math.floor(v / CELL) * CELL + CELL / 2;
+  // 漂う小さな粒
+  ctx.fillStyle = rgba(inkOf('#7c8792'), 0.35);
+  for (const q of plankton) ctx.fillText('.', snap(q.x * W), snap(q.y * H));
+  // 航跡
+  ctx.fillStyle = rgba(inkOf('#5c6670'), 1);
+  for (const w of wake) { ctx.globalAlpha = (1 - w.life / w.max) * 0.55; ctx.fillRect(snap(w.x) - 1, snap(w.y) - 1, 2, 2); }
+  // 泡
+  ctx.strokeStyle = rgba(inkOf('#7f8a94'), 1); ctx.lineWidth = 1;
+  for (const b of bubbles) {
+    ctx.globalAlpha = (1 - b.life / b.max) * 0.75;
+    ctx.beginPath(); ctx.arc(snap(b.x), snap(b.y), CELL * 0.28, 0, Math.PI * 2); ctx.stroke();
+  }
+  // エサ
+  ctx.fillStyle = rgba(inkOf('#c27a32'), 1);
+  for (const f of foods) { ctx.globalAlpha = Math.min(1, (10 - f.life) / 2); ctx.fillText('*', snap(f.x), snap(f.y)); }
+  ctx.globalAlpha = 1;
+  drawHud();
+}
+
+let showKeys = matchMedia('(pointer: fine)').matches;
+let lastUI = 0;
+function drawHud() {
+  if (!showKeys || performance.now() - lastUI > 4000) return;
+  ctx.save(); ctx.globalAlpha = 0.3; ctx.fillStyle = pal().dark ? '#fff' : '#000';
+  ctx.font = '12px ui-monospace, monospace';
+  for (let i = 0; i < PADS; i++) ctx.fillText(KEYS[i].toUpperCase(), window.padGrid.cellX(i, W, H) + padW() / 2, window.padGrid.cellY(i, W, H) + padH() / 2);
+  ctx.restore();
+}
+
+/* ============================================================ 7. メインループ */
+let last = 0, lastPulse = 0, ambient = 0;
+function draw(ts) {
+  requestAnimationFrame(draw);
+  const t = ts / 1000, dt = last ? Math.min(0.05, t - last) : 0.016;
+  last = t; now = t;
+  if (audioReady) WaveAudio.read();
+  // キックの拍で砂から泡が上がる
+  const pulse = audioReady ? WaveAudio.pulse : 0;
+  if (pulse > 0.7 && lastPulse <= 0.7) {
+    flash = 1;
+    for (let k = 0; k < 3; k++) bubbles.push({ x: rand(0.1, 0.9) * W, y: H + 4, vy: rand(40, 70), life: 0, max: rand(2.5, 4) });
+  }
+  lastPulse = pulse;
+  flash *= 0.9;
+  ambient -= dt;
+  if (ambient <= 0) { ambient = rand(0.8, 2); bubbles.push({ x: rand(0, W), y: H + 4, vy: rand(25, 45), life: 0, max: rand(4, 8) }); }
+
+  for (const c of creatures) updateCreature(c, dt);
+  for (const w of wake) { w.life += dt; w.y -= 4 * dt; }
+  for (const b of bubbles) { b.life += dt; b.y -= b.vy * dt; b.x += Math.sin(b.life * 5) * 12 * dt; }
+  for (const f of foods) { f.life += dt; f.y += U * 0.02 * dt; if (f.life > 10) f.alive = false; }
+  for (const q of plankton) { q.x = (q.x + q.s * dt + 1) % 1; q.y = (q.y + Math.sin(now * 0.3 + q.ph) * 0.002 * dt + 1) % 1; }
+  for (const arr of [wake, bubbles]) for (let i = arr.length - 1; i >= 0; i--) if (arr[i].life > arr[i].max) arr.splice(i, 1);
+  for (let i = foods.length - 1; i >= 0; i--) if (!foods[i].alive) foods.splice(i, 1);
+  for (let i = rings.length - 1; i >= 0; i--) if (now - rings[i].born > rings[i].life) rings.splice(i, 1);
+  render();
+  updateBar();
+}
+
+/* ============================================================ 8. 入力 */
+const pointers = new Map();   // pointerId → pad idx
+const voices = new Map();     // key → WaveAudio voice
+const holds = new Map();      // key → { x, y, sp, col, c }
+function markUI() { lastUI = performance.now(); }
+function cellFrom(x, y) {
+  return window.padGrid.at(x, y, W, H);
+}
+function padDown(key, idx, x, y) {
+  if (idx < 0 || idx >= PADS) return;
+  initAudio();
+  WaveAudio.resume();
+  padUp(key);
+  padHeat[idx] = 1;
+  if (idx === WORLD_PAD) cycleColor();          // 色を送る。音・波紋は普通に出す
+  const sp = speciesOf(idx), col = colOf(idx);
+  if (x == null) { x = window.padGrid.cellX(idx, W, H) + padW() / 2; y = window.padGrid.cellY(idx, W, H) + padH() / 2; }
+  addRing(x, y, sp, col);
+  let c = findCreature(sp, col);
+  if (!c) c = spawn(sp, col, true);
+  c.kick = 1;                                    // 呼ばれた生き物はその場でひと搔きする（光と同じく即時）
+  dropFood(x, y, c);
+  const h = { x, y, sp, col, c };
+  c.hold = h; holds.set(key, h);
+  voices.set(key, WaveAudio.pluck(idx, 1.0, { hold: true }));
+}
+function padUp(key) {
+  const h = holds.get(key);
+  if (h) { if (h.c.hold === h) h.c.hold = null; holds.delete(key); }
+  const v = voices.get(key);
+  if (v) { voices.delete(key); WaveAudio.release(v); }
+}
+canvas.addEventListener('pointerdown', e => {
+  markUI();
+  const c = cellFrom(e.clientX, e.clientY);
+  pointers.set(e.pointerId, c);
+  if (c >= 0) padDown(e.pointerId, c, e.clientX, e.clientY);
+});
+canvas.addEventListener('pointermove', e => {
+  if (!pointers.has(e.pointerId)) return;
+  const h = holds.get(e.pointerId);
+  if (h) { h.x = e.clientX; h.y = e.clientY; }   // 同じマスの中では、回る中心だけ指に付いてくる
+  const c = cellFrom(e.clientX, e.clientY);
+  if (c >= 0 && c !== pointers.get(e.pointerId)) {
+    pointers.set(e.pointerId, c);
+    padDown(e.pointerId, c, e.clientX, e.clientY);
+  }
+});
+['pointerup', 'pointercancel'].forEach(t =>
+  window.addEventListener(t, e => { pointers.delete(e.pointerId); padUp(e.pointerId); }));
+window.addEventListener('keydown', e => {
+  if (e.repeat) return;
+  markUI();
+  const i = KEYS.indexOf(e.key.toLowerCase());
+  if (i >= 0) { e.preventDefault(); showKeys = true; padDown('k' + i, i); return; }
+  if (e.key === 'm') cycleMode();
+  else if (e.key === 'b') cycleBeat();
+  else if (e.key === 'v') toggleRev();
+  else if (e.key === 'n') clearTank();
+});
+window.addEventListener('keyup', e => {
+  const i = KEYS.indexOf(e.key.toLowerCase());
+  if (i >= 0) padUp('k' + i);
+});
+
+/* ============================================================ 9. コントロール */
+const bar = document.getElementById('bar');
+function updateBar() { bar.classList.toggle('hidden', performance.now() - lastUI >= 3600); }
+['pointerdown', 'pointermove'].forEach(ev => bar.addEventListener(ev, markUI));
+let toastT = null;
+function showToast(m) {
+  const t = document.getElementById('toast');
+  t.textContent = m; t.classList.add('show');
+  clearTimeout(toastT); toastT = setTimeout(() => t.classList.remove('show'), 1400);
+}
+function cycleMode() {
+  modeIdx = (modeIdx + 1) % MODES.length;
+  document.getElementById('btnMode').textContent = MODES[modeIdx];
+  showToast(MODES[modeIdx]);
+}
+function cycleBeat() {
+  initAudio();
+  grooveLv = WaveAudio.cycleGroove();
+  document.getElementById('btnBeat').textContent = 'beat ' + grooveLv;
+  showToast('groove ' + grooveLv);
+}
+function toggleRev() {
+  initAudio();
+  const on = WaveAudio.toggleReverb();
+  document.getElementById('btnRev').classList.toggle('on', on);
+  showToast(on ? 'reverb on' : 'reverb off');
+}
+function clearTank() { seed(); showToast('reef'); }
+// 右下パッド専用: 白砂→深海→夕凪→墨→…
+function cycleColor() {
+  palIdx = (palIdx + 1) % PALETTES.length;
+  const bg = `rgb(${pal().bg.join(',')})`;
+  document.querySelector('meta[name=theme-color]').setAttribute('content', bg);
+  document.body.style.background = bg;
+  buildBg();
+  showToast(pal().name);
+}
+document.getElementById('btnMode').onclick = () => { markUI(); cycleMode(); };
+document.getElementById('btnBeat').onclick = () => { markUI(); cycleBeat(); };
+document.getElementById('btnRev').onclick  = () => { markUI(); toggleRev(); };
+document.getElementById('btnClr').onclick  = () => { markUI(); clearTank(); };
+
+/* --- 起動 --- */
+const hint = document.getElementById('hint');
+hint.addEventListener('pointerdown', e => {
+  e.preventDefault(); hint.classList.add('gone'); markUI(); initAudio();
+}, { once: true });
+
+seed();
+requestAnimationFrame(draw);
+</script>
+</body>
+</html>

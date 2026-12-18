@@ -1,0 +1,433 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<script src="pad-frame.js?v=9"></script>
+<title>Pix Pad / page 13</title>
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="theme-color" content="#020603">
+<meta name="format-detection" content="telephone=no">
+<meta name="description" content="Tide — a field of characters">
+<style>
+  :root { color-scheme: dark; }
+  html, body {
+    margin: 0; padding: 0; width: 100%; height: 100%;
+    background: #020603; overflow: hidden;
+    -webkit-user-select: none; user-select: none;
+    -webkit-tap-highlight-color: transparent;
+    overscroll-behavior: none; touch-action: none;
+    font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  }
+  #stage { position: fixed; inset: 0; display: block; }
+  #bar {
+    position: fixed; top: 0; left: 0; right: 0;
+    display: flex; gap: 6px; padding: 8px;
+    padding-top: calc(8px + env(safe-area-inset-top));
+    justify-content: center; flex-wrap: wrap;
+    background: linear-gradient(#020603cc, #02060300);
+    transition: opacity .35s ease; z-index: 10;
+  }
+  #bar.hidden { opacity: 0; pointer-events: none; }
+  #bar button {
+    border: 1px solid #ffffff2e; border-radius: 11px;
+    background: #ffffff10; color: #fff;
+    font: inherit; font-size: 13px; line-height: 1;
+    padding: 10px 12px; min-width: 42px; cursor: pointer;
+  }
+  #bar button:active { background: #ffffff30; }
+  #bar button.on { background: #fff; color: #020603; border-color: #fff; }
+  #hint {
+    position: fixed; inset: 0; z-index: 20;
+    display: flex; align-items: center; justify-content: center;
+    background: #020603; color: #6fae86; font-size: 14px; letter-spacing: .3em;
+    text-transform: lowercase;
+  }
+  #hint.gone { display: none; }
+  #toast {
+    position: fixed; left: 50%; bottom: calc(30px + env(safe-area-inset-bottom));
+    transform: translateX(-50%);
+    background: #d7f0deee; color: #020603; font-size: 13px;
+    padding: 8px 15px; border-radius: 999px;
+    opacity: 0; transition: opacity .3s ease; z-index: 15; pointer-events: none;
+  }
+  #toast.show { opacity: 1; }
+</style>
+</head>
+<body>
+<canvas id="stage"></canvas>
+
+<div id="bar" class="hidden">
+  <button id="btnPage" title="page 14 へ">p14→</button>
+  <button id="btnBeat" title="カーソルのリズム" class="on">beat 2</button>
+  <button id="btnScan" title="走査線" class="on">scan</button>
+  <button id="btnRev" title="残響">rev</button>
+  <button id="btnClr" title="場をならす">clr</button>
+</div>
+
+<div id="hint">touch the tide</div>
+<div id="toast"></div>
+
+<script src="wave-presets.js?v=3"></script>
+<script src="wave-audio.js?v=6"></script>
+<script>
+"use strict";
+/*
+  wave:grid page 13 — 潮 (tide)
+
+  ここまでの絵は線と面だった。この版は文字だけで描く。画面はモノスペースの
+  文字の格子（古い端末画面）で、押した点から広がる波の高さを ` .:-=+*#%@`
+  の濃淡に変換して表示する。走査線・RGBずれ・燐光の残像。
+
+  ・段 = 波の細かさ（上ほど短い波長）と音（E マイナーペンタトニック9音）。
+  ・列 = 波の速さと寿命。外＝ゆっくり長生き／内＝速く短命。
+  ・長押しでその点から波が湧き続ける。
+  ・beat で1拍ごとにカーソルが1行を横切り、ブロック文字を書き込む。kick で全画面が明滅。
+  ・色は右下パッド（キー C）が担当。緑燐光→琥珀→氷→白黒 と送る。
+*/
+
+/* ============================================================ 0. 定数 */
+const COLS = 3, ROWS = 9, PADS = COLS * ROWS;
+// 横長の窓（iPhone Duo の内側の横持ち・机の形の下半分）では 9列×3段に倒す（右へ90度。1段目が右端）。
+// 画面上の位置は pad-frame.js の padGrid に任せる。番号と音の対応は変えない
+window.padGridTurns = true;
+const WORLD_PAD = PADS - 1;
+const BPM = 104;
+const KEYS = ['1','2','3','4','5','6','7','8','9',
+              'q','w','e','r','t','y','u','i','o',
+              'a','s','d','f','g','h','z','x','c'];
+const SCALE = [659.25, 587.33, 493.88, 440.00, 392.00, 329.63, 293.66, 246.94, 220.00];
+const OCT = [0.5, 1, 2];
+const noteOf = i => SCALE[(i / COLS) | 0] * OCT[i % COLS];
+const colOf = i => i % COLS;
+const rowOf = i => (i / COLS) | 0;
+
+const RAMP = ' .:-=+*%#@';              // 濃度10段
+const RAMP_LV = RAMP.length;
+const PALETTES = [
+  { name: '緑燐光', bg: '2,6,3',   lo: [40, 120, 70],  hi: [180, 255, 200] },
+  { name: '琥珀',   bg: '7,5,2',   lo: [120, 74, 20],  hi: [255, 208, 130] },
+  { name: '氷',     bg: '3,6,9',   lo: [70, 110, 150],  hi: [200, 232, 255] },
+  { name: '白黒',   bg: '6,6,6',   lo: [90, 90, 90],   hi: [245, 245, 245] },
+];
+let palIdx = 0;
+const pal = () => PALETTES[palIdx];
+
+/* ============================================================ 1. 音 — wave-audio.js に委譲
+
+   伴奏（ドラム＋ベース＋Em7の下敷き和音）と拍は WaveAudio。
+   端末は静かなところから始めたいので、伴奏は既定オフ（beat で入れる）。
+   パッドの音は WaveAudio.pluck が8分グリッドへ吸着させて鳴らす。波紋は即時。
+   ============================================================ */
+let wave = new Float32Array(1024), spec = new Uint8Array(512), level = 0;
+let grooveLv = 2;
+let cursorRow = -1, cursorT = -10;
+
+let audioReady = false;
+function initAudio() {
+  WaveAudio.init();
+  WaveAudio.resume();
+  if (audioReady) return;
+  audioReady = true;
+  WaveAudio.setGroove(grooveLv);
+  WaveAudio.onStep(onStep);
+}
+function readAudio() {
+  WaveAudio.read();
+  wave = WaveAudio.wave; spec = WaveAudio.spec; level = WaveAudio.level;
+  if (WaveAudio.pulse > 0.5 && flash < 0.4) flash = 1;
+}
+// 伴奏 ON の間だけ、カーソルが1行ずつ下り、ブロックの波を立てる
+function onStep(s16, when) {
+  if (grooveLv === 0) return;
+  const ac = WaveAudio.ctx; if (!ac) return;
+  const at = fn => setTimeout(fn, Math.max(0, (when - ac.currentTime) * 1000));
+  if (s16 % 2 === 0) at(() => {
+    cursorRow = (cursorRow + 1) % Math.max(1, gridRows);
+    cursorT = now;
+    drops.push({ gx: gridCols * (0.5 + Math.sin(now) * 0.3), gy: cursorRow, born: now,
+      lam: 3, spd: 26, dec: 1.1, amp: 1.0, row: (cursorRow % ROWS) });
+    if (drops.length > 30) drops.shift();
+  });
+}
+
+/* ============================================================ 3. 場（文字グリッド） */
+const canvas = document.getElementById('stage');
+const ctx = canvas.getContext('2d');
+let W = 0, H = 0, DPR = 1;
+let now = 0, flash = 0;                 // wave / spec / level は §1
+let cellPx = 14, gridCols = 40, gridRows = 30;
+const padHeat = new Float32Array(PADS);
+
+// 文字アトラス（グリフ×濃淡段をあらかじめ焼く）
+let atlas = null, atlasTint = 6;
+function buildAtlas() {
+  const s = cellPx;
+  atlas = document.createElement('canvas');
+  atlas.width = s * RAMP_LV;
+  atlas.height = s * atlasTint;
+  const a = atlas.getContext('2d');
+  a.font = `${Math.round(s * 0.92)}px ui-monospace, "SF Mono", Menlo, monospace`;
+  a.textAlign = 'center'; a.textBaseline = 'middle';
+  const p = pal();
+  for (let ti = 0; ti < atlasTint; ti++) {
+    const m = ti / (atlasTint - 1);
+    const r = Math.round(p.lo[0] + (p.hi[0] - p.lo[0]) * m);
+    const g = Math.round(p.lo[1] + (p.hi[1] - p.lo[1]) * m);
+    const b = Math.round(p.lo[2] + (p.hi[2] - p.lo[2]) * m);
+    a.fillStyle = `rgb(${r},${g},${b})`;
+    for (let gi = 0; gi < RAMP_LV; gi++) {
+      a.fillText(RAMP[gi], gi * s + s / 2, ti * s + s / 2);
+    }
+  }
+}
+
+function resize() {
+  DPR = Math.min(window.devicePixelRatio || 1, 2);
+  W = canvas.width = Math.floor(innerWidth * DPR);
+  H = canvas.height = Math.floor(innerHeight * DPR);
+  canvas.style.width = innerWidth + 'px';
+  canvas.style.height = innerHeight + 'px';
+  // セルサイズ: 目標セル約15px。格子を作りすぎないよう列・行とも上限を設ける
+  const targetCell = 15 * DPR;
+  gridCols = Math.max(24, Math.min(64, Math.round(W / targetCell)));
+  cellPx = Math.max(6, Math.floor(W / gridCols));
+  gridRows = Math.max(16, Math.min(64, Math.floor(H / cellPx)));
+  buildAtlas();
+}
+window.addEventListener('resize', resize);
+resize();
+
+const cellW = () => window.padGrid.cellW(W, H), cellH = () => window.padGrid.cellH(W, H);
+
+// 波
+const drops = [];
+function addDrop(idx, gx, gy, sustain) {
+  const col = colOf(idx), row = rowOf(idx);
+  const lam = [7, 4.4, 2.8][row < 3 ? 2 : row < 6 ? 1 : 0];   // 段で波長（上=短い）
+  const spd = [10, 17, 26][col];
+  const dec = [0.5, 0.85, 1.4][col];
+  const d = { gx, gy, born: now, lam, spd, dec, amp: 1.0, row, sustain: !!sustain };
+  drops.push(d);
+  if (drops.length > 26) drops.shift();
+  return d;
+}
+
+// 場の高さ f(gx,gy)
+function fieldAt(gx, gy) {
+  let f = Math.sin(gx * 0.22 + now * 0.6) * 0.16 + Math.cos(gy * 0.3 - now * 0.5) * 0.14;
+  f += (wave[((gx * 7 + gy * 13) | 0) % wave.length] || 0) * 0.5 * level;
+  for (let i = 0; i < drops.length; i++) {
+    const d = drops[i];
+    const t = now - d.born;
+    const dist = Math.hypot(gx - d.gx, gy - d.gy);
+    const front = t * d.spd;
+    const env = d.sustain
+      ? Math.exp(-Math.pow(dist - front, 2) / 30) + Math.exp(-dist * 0.06) * 0.5
+      : Math.exp(-Math.pow(dist - front, 2) / 26) * Math.exp(-t * d.dec);
+    f += Math.sin((dist - front) * (6.2832 / d.lam)) * env * d.amp;
+  }
+  return f;
+}
+
+let scanOn = true;
+let showKeys = matchMedia('(pointer: fine)').matches;
+let lastUI = 0;
+
+function render() {
+  const p = pal();
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  ctx.fillStyle = `rgba(${p.bg},${0.34 + flash * 0.3})`;
+  ctx.fillRect(0, 0, W, H);
+
+  // 押したマスの残り火（グリッドの下地）
+  for (let i = 0; i < PADS; i++) {
+    const v = padHeat[i]; if (v <= 0.01) { padHeat[i] = 0; continue; }
+    padHeat[i] = v * 0.9;
+    ctx.fillStyle = `rgba(${p.hi[0]},${p.hi[1]},${p.hi[2]},${0.05 * v})`;
+    ctx.fillRect(window.padGrid.cellX(i, W, H), window.padGrid.cellY(i, W, H), cellW(), cellH());
+  }
+
+  const s = cellPx;
+  const rgbSplit = (level > 0.28 || flash > 0.1) ? Math.round(1 * DPR + level * 2 * DPR) : 0;
+  for (let gy = 0; gy < gridRows; gy++) {
+    const scanDim = (scanOn && gy % 2 === 1) ? 0.62 : 1;
+    for (let gx = 0; gx < gridCols; gx++) {
+      const f = fieldAt(gx, gy);
+      const mag = Math.min(1, Math.abs(f) * 1.05);
+      if (mag < 0.06) continue;
+      const gi = Math.min(RAMP_LV - 1, (mag * RAMP_LV) | 0);
+      let ti = Math.min(atlasTint - 1, (mag * atlasTint) | 0);
+      const px = gx * s, py = gy * s;
+      ctx.globalAlpha = scanDim * (0.5 + mag * 0.5);
+      if (rgbSplit && mag > 0.5) {
+        ctx.globalCompositeOperation = 'lighter';
+        ctx.globalAlpha = scanDim * 0.5;
+        ctx.drawImage(atlas, gi * s, ti * s, s, s, px - rgbSplit, py, s, s);
+        ctx.drawImage(atlas, gi * s, ti * s, s, s, px + rgbSplit, py, s, s);
+        ctx.globalCompositeOperation = 'source-over';
+        ctx.globalAlpha = scanDim * (0.5 + mag * 0.5);
+      }
+      ctx.drawImage(atlas, gi * s, ti * s, s, s, px, py, s, s);
+    }
+  }
+  ctx.globalAlpha = 1;
+
+  // カーソル行
+  if (now - cursorT < 0.9 && cursorRow >= 0) {
+    const e = 1 - (now - cursorT) / 0.9;
+    ctx.fillStyle = `rgba(${p.hi[0]},${p.hi[1]},${p.hi[2]},${0.10 * e})`;
+    ctx.fillRect(0, cursorRow * s, W, s);
+  }
+
+  // CRT の縁の暗がり
+  const vg = ctx.createRadialGradient(W / 2, H / 2, Math.min(W, H) * 0.3, W / 2, H / 2, Math.max(W, H) * 0.62);
+  vg.addColorStop(0, 'rgba(0,0,0,0)');
+  vg.addColorStop(1, 'rgba(0,0,0,0.5)');
+  ctx.fillStyle = vg; ctx.fillRect(0, 0, W, H);
+
+  drawHud();
+}
+
+function drawHud() {
+  ctx.save();
+  if (showKeys && performance.now() - lastUI < 4000) {
+    ctx.globalAlpha = 0.3;
+    ctx.font = `${12 * DPR}px ui-monospace, monospace`;
+    for (let i = 0; i < PADS; i++) {
+      if (i === WORLD_PAD) continue;
+      ctx.fillText(KEYS[i].toUpperCase(), window.padGrid.cellX(i, W, H) + cellW() / 2, window.padGrid.cellY(i, W, H) + cellH() / 2);
+    }
+  }
+  ctx.restore();
+}
+
+/* ============================================================ 4. メインループ */
+function draw(ts) {
+  requestAnimationFrame(draw);
+  now = ts / 1000;
+  readAudio();
+  flash *= 0.82;
+  for (let i = drops.length - 1; i >= 0; i--) {
+    const d = drops[i];
+    if (d.sustain) continue;
+    if (now - d.born > 6 + 8 / d.dec) drops.splice(i, 1);
+  }
+  render();
+  updateBar();
+}
+
+/* ============================================================ 5. 入力 */
+const pointers = new Map();
+const held = new Map();
+const holdDrop = new Map();
+function markUI() { lastUI = performance.now(); }
+function cellFrom(x, y) {
+  return window.padGrid.at(x * DPR, y * DPR, W, H);
+}
+function padDown(key, idx, sx, sy) {
+  if (idx < 0 || idx >= PADS) return;
+  initAudio();
+  WaveAudio.resume();
+  padUp(key);
+  padHeat[idx] = 1;
+  if (idx === WORLD_PAD) cycleColor();          // 色を送る。音・波紋は普通に出す
+  const gx = sx != null ? sx * DPR / cellPx : (window.padGrid.screenCol(idx, W, H) + 0.5) * gridCols / window.padGrid.across(W, H);
+  const gy = sy != null ? sy * DPR / cellPx : (window.padGrid.screenRow(idx, W, H) + 0.5) * gridRows / window.padGrid.down(W, H);
+  holdDrop.set(key, addDrop(idx, gx, gy, true));
+  held.set(key, WaveAudio.pluck(idx, 1.0, { hold: true }));
+}
+function padUp(key) {
+  const d = holdDrop.get(key);
+  if (d) { d.sustain = false; d.born = now; holdDrop.delete(key); }
+  const v = held.get(key);
+  if (v) { held.delete(key); WaveAudio.release(v); }
+}
+canvas.addEventListener('pointerdown', e => {
+  markUI();
+  const c = cellFrom(e.clientX, e.clientY);
+  pointers.set(e.pointerId, c);
+  if (c >= 0) padDown(e.pointerId, c, e.clientX, e.clientY);
+});
+canvas.addEventListener('pointermove', e => {
+  if (e.clientY < 74) markUI();
+  if (!pointers.has(e.pointerId)) return;
+  const c = cellFrom(e.clientX, e.clientY);
+  if (c >= 0 && c !== pointers.get(e.pointerId)) {
+    pointers.set(e.pointerId, c);
+    padDown(e.pointerId, c, e.clientX, e.clientY);
+  }
+});
+['pointerup', 'pointercancel'].forEach(t =>
+  window.addEventListener(t, e => { pointers.delete(e.pointerId); padUp(e.pointerId); }));
+window.addEventListener('keydown', e => {
+  if (e.repeat) return;
+  markUI();
+  const i = KEYS.indexOf(e.key.toLowerCase());
+  if (i >= 0) { e.preventDefault(); showKeys = true; padDown('k' + i, i); return; }
+  if (e.key === 'b') cycleBeat();
+  else if (e.key === 's') toggleScan();
+  else if (e.key === 'v') toggleRev();
+  else if (e.key === 'n') smooth();
+});
+window.addEventListener('keyup', e => {
+  const i = KEYS.indexOf(e.key.toLowerCase());
+  if (i >= 0) padUp('k' + i);
+});
+
+/* ============================================================ 6. コントロール */
+const bar = document.getElementById('bar');
+function updateBar() { bar.classList.toggle('hidden', performance.now() - lastUI >= 3600); }
+['pointerdown', 'pointermove'].forEach(ev => bar.addEventListener(ev, markUI));
+let toastT = null;
+function showToast(m) {
+  const t = document.getElementById('toast');
+  t.textContent = m; t.classList.add('show');
+  clearTimeout(toastT); toastT = setTimeout(() => t.classList.remove('show'), 1400);
+}
+// 伴奏の濃さ 0→1→2→3→0。0 は静かな端末、1 以上でカーソルも動く
+function cycleBeat() {
+  initAudio();
+  grooveLv = WaveAudio.cycleGroove();
+  const b = document.getElementById('btnBeat');
+  b.classList.toggle('on', grooveLv > 0);
+  b.textContent = grooveLv === 0 ? 'beat' : 'beat ' + grooveLv;
+  showToast(grooveLv === 0 ? 'quiet' : 'groove ' + grooveLv);
+}
+function toggleScan() {
+  scanOn = !scanOn;
+  document.getElementById('btnScan').classList.toggle('on', scanOn);
+  showToast(scanOn ? 'scanlines' : 'flat');
+}
+function toggleRev() {
+  initAudio();
+  const on = WaveAudio.toggleReverb();
+  document.getElementById('btnRev').classList.toggle('on', on);
+  showToast(on ? 'reverb on' : 'reverb off');
+}
+function smooth() { drops.length = 0; holdDrop.clear(); showToast('smooth'); }
+// 右下パッド専用: 緑燐光→琥珀→氷→白黒→…
+function cycleColor() {
+  palIdx = (palIdx + 1) % PALETTES.length;
+  document.querySelector('meta[name=theme-color]').setAttribute('content', `rgb(${pal().bg})`);
+  document.body.style.background = `rgb(${pal().bg})`;
+  buildAtlas();
+  showToast(pal().name);
+}
+document.getElementById('btnPage').onclick = () => { location.href = 'page14.html'; };
+document.getElementById('btnBeat').onclick = () => { markUI(); cycleBeat(); };
+document.getElementById('btnScan').onclick = () => { markUI(); toggleScan(); };
+document.getElementById('btnRev').onclick  = () => { markUI(); toggleRev(); };
+document.getElementById('btnClr').onclick  = () => { markUI(); smooth(); };
+
+/* --- 起動 --- */
+const hint = document.getElementById('hint');
+hint.addEventListener('pointerdown', e => {
+  e.preventDefault(); hint.classList.add('gone'); markUI(); initAudio();
+}, { once: true });
+
+requestAnimationFrame(draw);
+</script>
+</body>
+</html>

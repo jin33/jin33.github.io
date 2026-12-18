@@ -1,0 +1,194 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<script src="pad-frame.js?v=9"></script>
+<title>Pix Pad / page 23</title>
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="theme-color" content="#080512">
+<meta name="format-detection" content="telephone=no">
+<meta name="description" content="Volt — lightning strikes your fingertip and arcs between your fingers">
+</head>
+<body>
+<script src="wave-presets.js?v=5"></script>
+<script src="wave-audio.js?v=6"></script>
+<script src="field-page.js?v=2"></script>
+<script>
+"use strict";
+/*
+  wave:grid page 23 — 雷 (volt)
+
+  指先に雷が落ちる。2本の指で押さえると、指と指のあいだに電気が走る。
+  ・押した瞬間、画面の上から押した点へ稲妻が落ち、画面が一瞬光る。列0（低い音）ほど太い稲妻、枝も多い。
+  ・押さえている間は、指先から細い放電がちりちりと伸びる。2か所以上を押さえると、その間を太い電弧がつなぎ、
+    毎コマ形を変えてうねり続ける（3か所なら三角、4か所なら輪）。
+  ・押したパッドには電気がたまり（27個の電極が光る）、2小節ほどかけて抜けていく。たまっている電極どうしは、
+    伴奏の8分音符ごとに細い電弧でつながる。押さえている指には、4分音符ごとに上からもう一度落ちる。
+    → ばらばらに叩いたあとも、画面が曲の拍でぱちぱち鳴り続ける。
+  ・左下=描き方（bolt ぎざぎざの稲妻 → plasma なめらかな光の糸が多く伸びる → chain たまった電極を全部つないで1本にする）、
+    中下=伴奏の濃さ、右下=色（紫電→蒼→紅→翠）。
+  ・音は wave-presets.js の 23（128BPM、B マイナーペンタ、電気的なシンセ）。
+  ・電極はマスの中心（field-page.js の cellCx / cellCy）に置くので、横長の窓では 9列×3段に並ぶ。
+*/
+const FP = FieldPage;
+const PADS = FP.PADS, TAU = Math.PI * 2;
+
+/* ============================================================ 0. 色（main = 電気の色。芯は白） */
+const PALETTES = [
+  { name: '紫電', bg: [8, 5, 18],  main: [170, 120, 255] },
+  { name: '蒼',   bg: [3, 10, 22], main: [90, 200, 255] },
+  { name: '紅',   bg: [20, 5, 6],  main: [255, 96, 64] },
+  { name: '翠',   bg: [4, 16, 10], main: [110, 255, 150] },
+];
+const MODES = ['bolt', 'plasma', 'chain'];
+
+/* ============================================================ 1. 稲妻の形
+   2点のあいだを半分に割り、割った点を横へずらす、をくり返す（32区間）。rough が大きいほどぎざぎざ */
+const SEG = 32;
+const bx = new Float32Array(SEG + 1), by = new Float32Array(SEG + 1);
+function shape(ax, ay, cx, cy, rough) {
+  bx[0] = ax; by[0] = ay; bx[SEG] = cx; by[SEG] = cy;
+  const len = Math.hypot(cx - ax, cy - ay), nx = -(cy - ay) / (len || 1), ny = (cx - ax) / (len || 1);
+  let amp = len * rough;
+  for (let step = SEG; step > 1; step >>= 1) {
+    const half = step >> 1;
+    for (let i = half; i < SEG; i += step) {
+      const d = (Math.random() - 0.5) * amp;
+      bx[i] = (bx[i - half] + bx[i + half]) / 2 + nx * d; by[i] = (by[i - half] + by[i + half]) / 2 + ny * d;
+    }
+    amp *= 0.52;
+  }
+}
+// いま bx / by にある形を、色のにじみ2本＋白い芯で引く（重ね塗りは加算。shadowBlur は端末で重いので使わない）
+function stroke(width, alpha) {
+  const ctx = FP.ctx, m = FP.pal().main;
+  const path = () => { ctx.beginPath(); ctx.moveTo(bx[0], by[0]); for (let i = 1; i <= SEG; i++) ctx.lineTo(bx[i], by[i]); ctx.stroke(); };
+  ctx.strokeStyle = FP.rgba(m, 0.13 * alpha); ctx.lineWidth = width * 6; path();
+  ctx.strokeStyle = FP.rgba(m, 0.5 * alpha); ctx.lineWidth = width * 2.4; path();
+  ctx.strokeStyle = `rgba(255,255,255,${0.95 * alpha})`; ctx.lineWidth = width * 0.8; path();
+}
+
+// 落ちた稲妻・拍の電弧は形を覚えておき、0.2秒ほどかけて消す（毎コマ形を変えると稲妻に見えない）
+const BOLTS = 48;
+const bolts = [];
+for (let k = 0; k < BOLTS; k++) bolts.push({ x: new Float32Array(SEG + 1), y: new Float32Array(SEG + 1), t0: -9, sec: 0.2, width: 1 });
+let boltCursor = 0;
+function keep(width, sec) {
+  const b = bolts[boltCursor]; boltCursor = (boltCursor + 1) % BOLTS;
+  b.x.set(bx); b.y.set(by); b.t0 = FP.now; b.sec = sec; b.width = width;
+}
+// 稲妻を1本落とす。枝は途中の点から斜め下へ
+function strike(x, y, width, branches) {
+  const rough = FP.mode() === 'plasma' ? 0.1 : 0.3;
+  shape(x + (Math.random() - 0.5) * FP.W * 0.35, -12, x, y, rough);
+  const sx = Float32Array.from(bx), sy = Float32Array.from(by);
+  keep(width, 0.26);
+  for (let k = 0; k < branches; k++) {
+    const i = 6 + ((Math.random() * 18) | 0), a = Math.PI / 2 + (Math.random() - 0.5) * 1.8, L = FP.U * (0.12 + 0.2 * Math.random());
+    shape(sx[i], sy[i], sx[i] + Math.cos(a) * L, sy[i] + Math.sin(a) * L, rough);
+    keep(width * 0.45, 0.2);
+  }
+}
+
+/* ============================================================ 2. 電極と、たまった電気 */
+const charge = new Float32Array(PADS);
+const rings = [];           // 落ちた点から広がる輪 { x, y, t0 }
+let flash = 0;
+const WIDTH = [3.2, 2.3, 1.6];   // 列ごとの稲妻の太さ
+const held = [];
+function listHeld() { held.length = 0; for (let i = 0; i < PADS; i++) if (FP.isHeld(i)) held.push(i); }
+
+function resize() { const ctx = FP.ctx; ctx.fillStyle = FP.rgb(FP.pal().bg); ctx.fillRect(0, 0, FP.W, FP.H); }
+
+function frame() {
+  const ctx = FP.ctx, p = FP.pal(), now = FP.now, mode = FP.mode();
+  ctx.globalCompositeOperation = 'source-over';
+  ctx.fillStyle = FP.rgba(p.bg, 0.34); ctx.fillRect(0, 0, FP.W, FP.H);
+  if (flash > 0.02) { ctx.fillStyle = FP.rgba(p.main, 0.16 * flash); ctx.fillRect(0, 0, FP.W, FP.H); flash *= 0.8; }
+  ctx.globalCompositeOperation = 'lighter'; ctx.lineJoin = 'round'; ctx.lineCap = 'round';
+
+  // 電極。たまっているほど大きく明るい
+  const beat = 0.5 + 0.5 * Math.cos(FP.beat16() / 4 * TAU), unit = Math.min(FP.cellW(), FP.cellH());
+  for (let i = 0; i < PADS; i++) {
+    const c = Math.max(charge[i], FP.isHeld(i) ? 1 : 0), x = FP.cellCx(i), y = FP.cellCy(i);
+    ctx.fillStyle = FP.rgba(p.main, 0.2 + 0.5 * c);
+    ctx.beginPath(); ctx.arc(x, y, 2 + 3 * c, 0, TAU); ctx.fill();
+    if (c > 0.05) {
+      ctx.fillStyle = FP.rgba(p.main, 0.1 * c * (0.6 + 0.4 * beat));
+      ctx.beginPath(); ctx.arc(x, y, unit * (0.22 + 0.16 * c), 0, TAU); ctx.fill();
+      ctx.fillStyle = `rgba(255,255,255,${0.7 * c})`;
+      ctx.beginPath(); ctx.arc(x, y, 1.5 + 2 * c, 0, TAU); ctx.fill();
+    }
+  }
+  // 覚えている稲妻
+  for (const b of bolts) {
+    const a = 1 - (now - b.t0) / b.sec;
+    if (a <= 0) continue;
+    bx.set(b.x); by.set(b.y);
+    stroke(b.width, a * a);
+  }
+  // 押さえている指: 指どうしを電弧でつなぐ（毎コマ形を変える = うねる）。1本だけなら指先から細い放電
+  listHeld();
+  const rough = mode === 'plasma' ? 0.1 : 0.24, wobble = 0.75 + 0.25 * Math.sin(now * 40);
+  if (held.length >= 2) {
+    const links = held.length === 2 ? 1 : held.length;   // 3本以上は輪につなぐ
+    for (let k = 0; k < links; k++) {
+      const a = held[k], b = held[(k + 1) % held.length];
+      shape(FP.cellCx(a), FP.cellCy(a), FP.cellCx(b), FP.cellCy(b), rough);
+      stroke((WIDTH[FP.colOf(a)] + WIDTH[FP.colOf(b)]) * 0.5, wobble);
+      if (mode === 'plasma') { shape(FP.cellCx(a), FP.cellCy(a), FP.cellCx(b), FP.cellCy(b), 0.22); stroke(0.9, 0.6); }
+    }
+  }
+  const tendrils = mode === 'plasma' ? 5 : 3;
+  for (const i of held) for (let k = 0; k < tendrils; k++) {
+    const a = Math.random() * TAU, L = unit * (0.5 + 0.9 * Math.random());
+    shape(FP.cellCx(i), FP.cellCy(i), FP.cellCx(i) + Math.cos(a) * L, FP.cellCy(i) + Math.sin(a) * L, 0.3);
+    stroke(0.7, 0.55);
+  }
+  // 落ちた点から広がる輪
+  for (let k = rings.length - 1; k >= 0; k--) {
+    const r = rings[k], t = (now - r.t0) / 0.35;
+    if (t >= 1) { rings.splice(k, 1); continue; }
+    ctx.strokeStyle = FP.rgba(p.main, 0.7 * (1 - t)); ctx.lineWidth = 3 * (1 - t) + 0.5;
+    ctx.beginPath(); ctx.arc(r.x, r.y, unit * (0.15 + 0.9 * t), 0, TAU); ctx.stroke();
+  }
+  ctx.globalCompositeOperation = 'source-over';
+}
+
+const charged = [];
+FP.start({
+  hint: 'touch to strike', modes: MODES, palettes: PALETTES,
+  resize, frame,
+  step(s16) {
+    for (let i = 0; i < PADS; i++) charge[i] *= 0.93;        // 2小節ほどで抜ける
+    if (s16 % 2) return;
+    listHeld();
+    // 4分音符ごとに、押さえている指へもう一度落ちる（細め）
+    if (s16 % 4 === 0) for (const i of held) { strike(FP.cellCx(i), FP.cellCy(i), WIDTH[FP.colOf(i)] * 0.6, 0); charge[i] = 1; }
+    // 8分音符ごとに、たまっている電極どうしが細い電弧でつながる
+    charged.length = 0;
+    for (let i = 0; i < PADS; i++) if (charge[i] > 0.15 || FP.isHeld(i)) charged.push(i);
+    if (charged.length < 2) return;
+    const rough = FP.mode() === 'plasma' ? 0.1 : 0.22;
+    const link = (a, b) => { shape(FP.cellCx(a), FP.cellCy(a), FP.cellCx(b), FP.cellCy(b), rough); keep(1.1, 0.2); };
+    if (FP.mode() === 'chain') { for (let k = 0; k + 1 < charged.length; k++) link(charged[k], charged[k + 1]); }
+    else for (let k = 0; k < Math.min(3, charged.length - 1); k++) {
+      const a = charged[(Math.random() * charged.length) | 0]; let b = charged[(Math.random() * charged.length) | 0];
+      if (a === b) b = charged[(charged.indexOf(a) + 1) % charged.length];
+      link(a, b);
+    }
+  },
+  padDown(idx, x, y) {
+    const col = FP.colOf(idx);
+    strike(x, y, WIDTH[col], 3 - col);
+    charge[idx] = 1; flash = 1;
+    rings.push({ x, y, t0: FP.now }); if (rings.length > 10) rings.shift();
+  },
+  padUp() {},
+  clear() { charge.fill(0); for (const b of bolts) b.t0 = -9; rings.length = 0; },
+});
+</script>
+</body>
+</html>

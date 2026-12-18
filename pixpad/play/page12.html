@@ -1,0 +1,514 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<script src="pad-frame.js?v=9"></script>
+<title>Pix Pad / page 12</title>
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="theme-color" content="#05070b">
+<meta name="format-detection" content="telephone=no">
+<meta name="description" content="Shatter — crystalline lattice">
+<style>
+  :root { color-scheme: dark; }
+  html, body {
+    margin: 0; padding: 0; width: 100%; height: 100%;
+    background: #05070b; overflow: hidden;
+    -webkit-user-select: none; user-select: none;
+    -webkit-tap-highlight-color: transparent;
+    overscroll-behavior: none; touch-action: none;
+    font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  }
+  #stage { position: fixed; inset: 0; display: block; }
+  #bar {
+    position: fixed; top: 0; left: 0; right: 0;
+    display: flex; gap: 6px; padding: 8px;
+    padding-top: calc(8px + env(safe-area-inset-top));
+    justify-content: center; flex-wrap: wrap;
+    background: linear-gradient(#05070bcc, #05070b00);
+    transition: opacity .35s ease; z-index: 10;
+  }
+  #bar.hidden { opacity: 0; pointer-events: none; }
+  #bar button {
+    border: 1px solid #ffffff2e; border-radius: 11px;
+    background: #ffffff10; color: #fff;
+    font: inherit; font-size: 13px; line-height: 1;
+    padding: 10px 12px; min-width: 42px; cursor: pointer;
+  }
+  #bar button:active { background: #ffffff30; }
+  #bar button.on { background: #fff; color: #05070b; border-color: #fff; }
+  #hint {
+    position: fixed; inset: 0; z-index: 20;
+    display: flex; align-items: center; justify-content: center;
+    background: #05070b; color: #aab7cc; font-size: 14px; letter-spacing: .3em;
+    text-transform: lowercase;
+  }
+  #hint.gone { display: none; }
+  #toast {
+    position: fixed; left: 50%; bottom: calc(30px + env(safe-area-inset-bottom));
+    transform: translateX(-50%);
+    background: #e9eefaee; color: #05070b; font-size: 13px;
+    padding: 8px 15px; border-radius: 999px;
+    opacity: 0; transition: opacity .3s ease; z-index: 15; pointer-events: none;
+  }
+  #toast.show { opacity: 1; }
+</style>
+</head>
+<body>
+<canvas id="stage"></canvas>
+
+<div id="bar" class="hidden">
+  <button id="btnPage" title="page 13 へ">p13→</button>
+  <button id="btnRing" title="結晶を鳴らすリズム">ring</button>
+  <button id="btnSym" title="鏡の枚数">sym</button>
+  <button id="btnRev" title="残響">rev</button>
+  <button id="btnClr" title="ひびを癒やす">clr</button>
+</div>
+
+<div id="hint">touch to shatter</div>
+<div id="toast"></div>
+
+<script src="wave-presets.js?v=3"></script>
+<script src="wave-audio.js?v=6"></script>
+<script>
+"use strict";
+/*
+  wave:grid page 12 — 砕 (shatter)
+
+  page11 までの曲線・発光とは別方向の、硬い結晶。画面は一枚のガラス盤で、
+  三角格子のひび割れ構造を持つ。マスを押すと打点から格子の辺に沿ってひびが
+  波状に走り、三辺すべてが割れた三角片(かけら)が傾いて光をはじく。
+  片は時間でゆっくり癒着して盤へ戻る。押し続けるとその片は熱を持ち続ける。
+
+  ・列 = ひびの到達距離と速さ。外＝遠く深くゆっくり／内＝近く速く多く。
+  ・段 = ひびの色温度と音（E マイナーペンタトニック9音）。
+  ・ring で低い脈。ON の間は拍ごとに割れている片がいっせいに震える。
+  ・鏡(sym)は 1 / 3 / 6。回転コピーを加算で重ねて曼荼羅にする。
+  ・色は右下パッド（キー C）が担当。氷→黒曜→石英→分光→白黒 と送る。
+*/
+
+/* ============================================================ 0. 定数 */
+const COLS = 3, ROWS = 9, PADS = COLS * ROWS;
+// 横長の窓（iPhone Duo の内側の横持ち・机の形の下半分）では 9列×3段に倒す（右へ90度。1段目が右端）。
+// 画面上の位置は pad-frame.js の padGrid に任せる。番号と音の対応は変えない
+window.padGridTurns = true;
+const WORLD_PAD = PADS - 1;            // 右下＝発音せず色を送る
+const BPM = 100;
+const KEYS = ['1','2','3','4','5','6','7','8','9',
+              'q','w','e','r','t','y','u','i','o',
+              'a','s','d','f','g','h','z','x','c'];
+const SCALE = [659.25, 587.33, 493.88, 440.00, 392.00, 329.63, 293.66, 246.94, 220.00];
+const OCT = [0.5, 1, 2];
+const noteOf = i => SCALE[(i / COLS) | 0] * OCT[i % COLS];
+const colOf = i => i % COLS;
+const rowOf = i => (i / COLS) | 0;
+
+const PALETTES = [
+  { name: '氷',   bg: '5,7,11',    edge: '190,220,255', hue: 205, warm: 30 },
+  { name: '黒曜', bg: '8,7,10',    edge: '210,205,225', hue: 270, warm: 20 },
+  { name: '石英', bg: '11,9,7',    edge: '255,228,200', hue: 32,  warm: 44 },
+  { name: '分光', bg: '6,8,12',    edge: '235,235,245', hue: 150, warm: 120 },
+  { name: '白黒', bg: '9,9,10',    edge: '245,245,245', hue: 0,   warm: 0, mono: true },
+];
+let palIdx = 0;
+const pal = () => PALETTES[palIdx];
+function crackColor(row, l, a) {
+  const p = pal();
+  if (p.mono) return `hsla(0,0%,${l}%,${a})`;
+  const h = p.hue + (row - 4) * (p.warm / 5);
+  return `hsla(${((h % 360) + 360) % 360}, 78%, ${l}%, ${a})`;
+}
+
+/* ============================================================ 1. 音 — wave-audio.js に委譲
+
+   伴奏（ドラム＋ベース＋Em7の下敷き和音）と拍は WaveAudio。
+   パッドの音は WaveAudio.pluck が8分グリッドへ吸着させて鳴らす。
+   打点の視覚（ひび）は即時、音は次の8分 —— touch:waves と同じ設計（参考.md §6）。
+   ============================================================ */
+let wave = new Float32Array(1024), spec = new Uint8Array(512), level = 0;
+let grooveLv = 2;
+
+let audioReady = false;
+function initAudio() {
+  WaveAudio.init();
+  WaveAudio.resume();
+  if (audioReady) return;
+  audioReady = true;
+  WaveAudio.setGroove(grooveLv);
+  WaveAudio.onStep((s16, when) => { if (s16 % 4 === 0) pulseAt(when); });
+}
+function readAudio() {
+  WaveAudio.read();
+  wave = WaveAudio.wave; spec = WaveAudio.spec; level = WaveAudio.level;
+  if (WaveAudio.pulse > pulse) pulse = WaveAudio.pulse;
+}
+
+/* ============================================================ 3. 格子とひび */
+const canvas = document.getElementById('stage');
+const ctx = canvas.getContext('2d', { willReadFrequently: false });
+let W = 0, H = 0, DPR = 1;
+let now = 0, pulse = 0, sym = 1;        // wave / spec / level は §1
+
+// 三角格子の頂点と、隣接（辺）
+let sites = [];         // {bx,by} 基準位置
+let tris = [];          // [a,b,c] 頂点index
+let edgeKey = new Map();// "a-b" -> crackAmount 0..1
+let GX = 0, GY = 0;
+
+function buildLattice() {
+  sites = []; tris = []; edgeKey = new Map();
+  const target = 34 * DPR;                      // だいたいの辺長(px)。片数を抑えて実機で軽く
+  GX = Math.max(6, Math.round(W / target));
+  GY = Math.max(8, Math.round(H / target));
+  const dx = W / (GX - 1), dy = H / (GY - 1);
+  for (let j = 0; j < GY; j++) {
+    for (let i = 0; i < GX; i++) {
+      const off = (j % 2) * dx * 0.5;
+      sites.push({ bx: i * dx + off, by: j * dy, x: 0, y: 0 });
+    }
+  }
+  const idx = (i, j) => j * GX + i;
+  for (let j = 0; j < GY - 1; j++) {
+    for (let i = 0; i < GX - 1; i++) {
+      if (j % 2 === 0) {
+        tris.push([idx(i, j), idx(i + 1, j), idx(i, j + 1)]);
+        tris.push([idx(i + 1, j), idx(i + 1, j + 1), idx(i, j + 1)]);
+      } else {
+        tris.push([idx(i, j), idx(i + 1, j), idx(i + 1, j + 1)]);
+        tris.push([idx(i, j), idx(i + 1, j + 1), idx(i, j + 1)]);
+      }
+    }
+  }
+  // 片(shard)状態
+  shards = tris.map(() => ({ crack: 0, heat: 0, tilt: 0, spin: Math.random() * 6.28, hue: 4 }));
+}
+let shards = [];
+
+function ek(a, b) { return a < b ? a + '-' + b : b + '-' + a; }
+
+// 打点から辺づたいにひびを伝播させる予約
+const fronts = [];      // {cx,cy, r, rMax, speed, row, born}
+function crackFrom(idx, sx, sy) {
+  const col = colOf(idx), row = rowOf(idx);
+  const reach = [0.46, 0.32, 0.22][col] * Math.min(W, H);
+  const speed = [0.9, 1.4, 2.0][col] * Math.min(W, H);
+  fronts.push({ cx: sx, cy: sy, r: 0, rMax: reach, speed, row, born: now });
+  if (fronts.length > 14) fronts.shift();
+  chordCheck();
+}
+
+let chordWin = [];
+function chordCheck() {
+  chordWin.push(now);
+  chordWin = chordWin.filter(t => now - t < 0.16);
+  if (chordWin.length >= 3) kaleido = Math.min(1, 0.5 + chordWin.length * 0.15);
+}
+let kaleido = 0;
+
+function pulseAt(when) {
+  const ac = WaveAudio.ctx; if (!ac) { pulse = 1; return; }
+  setTimeout(() => { pulse = 1; }, Math.max(0, (when - ac.currentTime) * 1000));
+}
+
+/* ---- 毎フレーム: ひび前線を進めて辺を割る ---- */
+function stepCracks() {
+  for (let f = fronts.length - 1; f >= 0; f--) {
+    const fr = fronts[f];
+    const prev = fr.r;
+    fr.r += fr.speed * 0.016;
+    // この半径帯に入った辺を割る
+    for (let t = 0; t < tris.length; t++) {
+      const [a, b, c] = tris[t];
+      const cx = (sites[a].bx + sites[b].bx + sites[c].bx) / 3;
+      const cy = (sites[a].by + sites[b].by + sites[c].by) / 3;
+      const d = Math.hypot(cx - fr.cx, cy - fr.cy);
+      if (d > prev && d <= fr.r && d < fr.rMax) {
+        const s = shards[t];
+        if (s.crack < 1) {
+          s.crack = 1; s.hue = fr.row;
+          s.tilt = Math.min(1, s.tilt + 0.5 + Math.random() * 0.5);
+          s.spin += (Math.random() - 0.5) * 1.5;
+          if (d < fr.rMax * 0.3) { s.heat = Math.max(s.heat, 0.7); }
+        }
+      }
+    }
+    if (fr.r > fr.rMax) fronts.splice(f, 1);
+  }
+}
+
+/* ============================================================ 4. 描画 */
+function resize() {
+  DPR = Math.min(window.devicePixelRatio || 1, 2);
+  W = canvas.width = Math.floor(innerWidth * DPR);
+  H = canvas.height = Math.floor(innerHeight * DPR);
+  canvas.style.width = innerWidth + 'px';
+  canvas.style.height = innerHeight + 'px';
+  buildLattice();
+}
+window.addEventListener('resize', resize);
+resize();
+
+const cellW = () => window.padGrid.cellW(W, H), cellH = () => window.padGrid.cellH(W, H);
+const padHeat = new Float32Array(PADS);
+
+
+// 光の向き（ゆっくり回る）。片の傾きと合わせて陰影を出す
+function lightDir() { const a = now * 0.35; return [Math.cos(a), Math.sin(a)]; }
+
+function renderMesh(alpha) {
+  const [lx, ly] = lightDir();
+  const p = pal();
+  const jitterAmp = (0.6 + pulse * 1.6) * DPR;
+  // 頂点の現在位置（微ゆれ）
+  for (let s = 0; s < sites.length; s++) {
+    const st = sites[s];
+    st.x = st.bx + Math.sin(now * 0.7 + s * 1.3) * jitterAmp;
+    st.y = st.by + Math.cos(now * 0.6 + s * 0.9) * jitterAmp;
+  }
+  for (let t = 0; t < tris.length; t++) {
+    const [a, b, c] = tris[t];
+    const sh = shards[t];
+    let ax = sites[a].x, ay = sites[a].y, bx = sites[b].x, by = sites[b].y, cx = sites[c].x, cy = sites[c].y;
+    const mx = (ax + bx + cx) / 3, my = (ay + by + cy) / 3;
+    // 割れた片は中心から少し離れて傾く（面法線を擬似的に振る）
+    const tl = sh.tilt * (0.6 + sh.heat * 0.6);
+    if (tl > 0.01) {
+      const push = 1 + tl * 0.12 * (1 + Math.sin(sh.spin + now * (sh.heat > 0 ? 3 : 0.6)) * 0.5);
+      ax = mx + (ax - mx) * push; ay = my + (ay - my) * push;
+      bx = mx + (bx - mx) * push; by = my + (by - my) * push;
+      cx = mx + (cx - mx) * push; cy = my + (cy - my) * push;
+    }
+    // 面の擬似法線 = 傾き方向
+    const nrm = Math.sin(sh.spin) * lx + Math.cos(sh.spin) * ly;
+    const shade = 0.5 + 0.5 * nrm * tl;
+    // 塗り
+    if (sh.crack > 0.01 || sh.heat > 0.01) {
+      const baseL = 8 + shade * 26 + sh.heat * 34;
+      ctx.fillStyle = p.mono
+        ? `hsla(0,0%,${baseL}%,${alpha * (0.5 + sh.crack * 0.4)})`
+        : crackColor(sh.hue, baseL, alpha * (0.42 + sh.crack * 0.4));
+      ctx.beginPath(); ctx.moveTo(ax, ay); ctx.lineTo(bx, by); ctx.lineTo(cx, cy); ctx.closePath();
+      ctx.fill();
+    }
+    // 辺（ひび）
+    const cr = sh.crack;
+    if (cr > 0.01) {
+      ctx.strokeStyle = p.mono
+        ? `rgba(245,245,245,${alpha * (0.25 + cr * 0.7)})`
+        : `rgba(${p.edge},${alpha * (0.25 + cr * 0.7 + sh.heat * 0.3)})`;
+      ctx.lineWidth = (0.7 + cr * 1.6 + sh.heat * 1.5) * DPR;
+      ctx.beginPath(); ctx.moveTo(ax, ay); ctx.lineTo(bx, by); ctx.lineTo(cx, cy); ctx.closePath();
+      ctx.stroke();
+      // 反射のきらめき
+      if (sh.heat > 0.05 || (cr > 0.5 && ((t + (now * 3 | 0)) % 37 === 0))) {
+        ctx.strokeStyle = `rgba(255,255,255,${alpha * (0.3 + sh.heat * 0.5)})`;
+        ctx.lineWidth = 1 * DPR;
+        ctx.beginPath(); ctx.moveTo(mx, my);
+        ctx.lineTo(mx + lx * 12 * DPR, my + ly * 12 * DPR); ctx.stroke();
+      }
+    }
+  }
+}
+
+// うっすら残る素の格子
+function renderGrid() {
+  const p = pal();
+  ctx.strokeStyle = p.mono ? 'rgba(255,255,255,0.05)' : `rgba(${p.edge},0.05)`;
+  ctx.lineWidth = 1;
+  ctx.beginPath();
+  for (let t = 0; t < tris.length; t += 2) {
+    const [a, b, c] = tris[t];
+    ctx.moveTo(sites[a].bx, sites[a].by); ctx.lineTo(sites[b].bx, sites[b].by);
+    ctx.lineTo(sites[c].bx, sites[c].by);
+  }
+  ctx.stroke();
+}
+
+function drawPadHeat() {
+  for (let i = 0; i < PADS; i++) {
+    const v = padHeat[i]; if (v <= 0.01) { padHeat[i] = 0; continue; }
+    padHeat[i] = v * 0.88;
+    ctx.fillStyle = crackColor(rowOf(i), 55, 0.08 * v);
+    ctx.fillRect(window.padGrid.cellX(i, W, H), window.padGrid.cellY(i, W, H), cellW(), cellH());
+  }
+}
+
+let showKeys = matchMedia('(pointer: fine)').matches;
+let lastUI = 0;
+function drawHud() {
+  // 割れている面の割合を下端バーに
+  let cracked = 0;
+  for (const s of shards) if (s.crack > 0.5) cracked++;
+  const fill = cracked / Math.max(1, shards.length);
+  ctx.fillStyle = 'rgba(255,255,255,0.08)'; ctx.fillRect(0, H - 4 * DPR, W, 3 * DPR);
+  ctx.fillStyle = crackColor(1 + fill * 6, 60, 0.7); ctx.fillRect(0, H - 4 * DPR, W * fill, 3 * DPR);
+
+  ctx.save();
+  if (showKeys && performance.now() - lastUI < 4000) {
+    ctx.globalAlpha = 0.26;
+    ctx.font = `${12 * DPR}px ui-monospace, monospace`;
+    for (let i = 0; i < PADS; i++) {
+      if (i === WORLD_PAD) continue;
+      ctx.fillText(KEYS[i].toUpperCase(), window.padGrid.cellX(i, W, H) + cellW() / 2, window.padGrid.cellY(i, W, H) + cellH() / 2);
+    }
+  }
+  ctx.restore();
+}
+
+/* ============================================================ 5. メインループ */
+function draw(ts) {
+  requestAnimationFrame(draw);
+  now = ts / 1000;
+  readAudio();
+  pulse *= 0.8; kaleido *= 0.93;
+  stepCracks();
+  // 癒着: crack と heat をゆっくり戻す（触れている片は heat 維持）
+  for (const s of shards) {
+    if (s.crack > 0) s.crack = Math.max(0, s.crack - 0.0016 - s.crack * 0.002);
+    if (s.heat > 0) s.heat *= 0.985;
+    if (s.tilt > 0) s.tilt = Math.max(0, s.tilt - 0.004);
+  }
+
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  ctx.fillStyle = `rgba(${pal().bg},${sym > 1 ? 0.34 : 0.5})`;
+  ctx.fillRect(0, 0, W, H);
+
+  drawPadHeat();
+  renderGrid();
+
+  // 鏡: 中心まわりに回転コピーを加算で重ねる
+  const copies = sym;
+  ctx.save();
+  for (let k = 0; k < copies; k++) {
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    if (k > 0) {
+      ctx.translate(W / 2, H / 2);
+      ctx.rotate((k / copies) * Math.PI * 2);
+      if (k % 2 === 1) ctx.scale(-1, 1);
+      ctx.translate(-W / 2, -H / 2);
+      ctx.globalCompositeOperation = 'lighter';
+    }
+    renderMesh(k === 0 ? 1 : 0.5 + kaleido * 0.3);
+  }
+  ctx.restore();
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  ctx.globalCompositeOperation = 'source-over';
+
+  drawHud();
+  updateBar();
+}
+
+/* ============================================================ 6. 入力 */
+const pointers = new Map();
+const held = new Map();
+function markUI() { lastUI = performance.now(); }
+function cellFrom(x, y) {
+  return window.padGrid.at(x * DPR, y * DPR, W, H);
+}
+function padDown(key, idx, sx, sy) {
+  if (idx < 0 || idx >= PADS) return;
+  initAudio();
+  WaveAudio.resume();
+  padUp(key);
+  padHeat[idx] = 1;
+  if (idx === WORLD_PAD) cycleColor();          // 色を送る。音・ひびは普通に出す
+  held.set(key, WaveAudio.pluck(idx, 1.0, { hold: true }));
+  crackFrom(idx, sx ?? window.padGrid.cellX(idx, W, H) + cellW() / 2, sy ?? window.padGrid.cellY(idx, W, H) + cellH() / 2);
+}
+function padUp(key) {
+  const v = held.get(key); if (!v) return;
+  held.delete(key);
+  WaveAudio.release(v);
+}
+canvas.addEventListener('pointerdown', e => {
+  markUI();
+  const c = cellFrom(e.clientX, e.clientY);
+  pointers.set(e.pointerId, c);
+  if (c >= 0) padDown(e.pointerId, c, e.clientX * DPR, e.clientY * DPR);
+});
+canvas.addEventListener('pointermove', e => {
+  if (e.clientY < 74) markUI();
+  if (!pointers.has(e.pointerId)) return;
+  const c = cellFrom(e.clientX, e.clientY);
+  if (c >= 0 && c !== pointers.get(e.pointerId)) {
+    pointers.set(e.pointerId, c);
+    padDown(e.pointerId, c, e.clientX * DPR, e.clientY * DPR);
+  }
+});
+['pointerup', 'pointercancel'].forEach(t =>
+  window.addEventListener(t, e => { pointers.delete(e.pointerId); padUp(e.pointerId); }));
+window.addEventListener('keydown', e => {
+  if (e.repeat) return;
+  markUI();
+  const i = KEYS.indexOf(e.key.toLowerCase());
+  if (i >= 0) { e.preventDefault(); showKeys = true; padDown('k' + i, i); return; }
+  if (e.key === 'r') cycleRing();
+  else if (e.key === 'm') cycleSym();
+  else if (e.key === 'v') toggleRev();
+  else if (e.key === 'n') healAll();
+});
+window.addEventListener('keyup', e => {
+  const i = KEYS.indexOf(e.key.toLowerCase());
+  if (i >= 0) padUp('k' + i);
+});
+
+/* ============================================================ 7. コントロール */
+const bar = document.getElementById('bar');
+function updateBar() { bar.classList.toggle('hidden', performance.now() - lastUI >= 3600); }
+['pointerdown', 'pointermove'].forEach(ev => bar.addEventListener(ev, markUI));
+let toastT = null;
+function showToast(m) {
+  const t = document.getElementById('toast');
+  t.textContent = m; t.classList.add('show');
+  clearTimeout(toastT); toastT = setTimeout(() => t.classList.remove('show'), 1400);
+}
+// 伴奏の濃さ 0→1→2→3→0
+function cycleRing() {
+  initAudio();
+  grooveLv = WaveAudio.cycleGroove();
+  const b = document.getElementById('btnRing');
+  b.classList.toggle('on', grooveLv > 0);
+  b.textContent = grooveLv === 0 ? 'ring' : 'ring ' + grooveLv;
+  showToast(grooveLv === 0 ? 'groove off' : 'groove ' + grooveLv);
+}
+const SYMS = [1, 3, 6];
+let symI = 0;
+function cycleSym() {
+  symI = (symI + 1) % SYMS.length; sym = SYMS[symI];
+  document.getElementById('btnSym').classList.toggle('on', sym > 1);
+  showToast('mirror ' + sym);
+}
+function toggleRev() {
+  initAudio();
+  const on = WaveAudio.toggleReverb();
+  document.getElementById('btnRev').classList.toggle('on', on);
+  showToast(on ? 'reverb on' : 'reverb off');
+}
+function healAll() {
+  for (const s of shards) { s.crack = 0; s.heat = 0; s.tilt = 0; }
+  fronts.length = 0; showToast('heal');
+}
+// 右下パッド専用: 氷→黒曜→石英→分光→白黒→…
+function cycleColor() {
+  palIdx = (palIdx + 1) % PALETTES.length;
+  document.querySelector('meta[name=theme-color]').setAttribute('content', `rgb(${pal().bg})`);
+  document.body.style.background = `rgb(${pal().bg})`;
+  showToast(pal().name);
+}
+document.getElementById('btnPage').onclick = () => { location.href = 'page13.html'; };
+document.getElementById('btnRing').onclick = () => { markUI(); cycleRing(); };
+document.getElementById('btnSym').onclick  = () => { markUI(); cycleSym(); };
+document.getElementById('btnRev').onclick  = () => { markUI(); toggleRev(); };
+document.getElementById('btnClr').onclick  = () => { markUI(); healAll(); };
+
+/* --- 起動 --- */
+const hint = document.getElementById('hint');
+hint.addEventListener('pointerdown', e => {
+  e.preventDefault(); hint.classList.add('gone'); markUI(); initAudio();
+}, { once: true });
+
+requestAnimationFrame(draw);
+</script>
+</body>
+</html>

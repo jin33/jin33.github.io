@@ -1,0 +1,821 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<script src="pad-frame.js?v=9"></script>
+<script src="pad-band.js?v=4"></script>
+<title>Pix Pad / page 9</title>
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="theme-color" content="#0a0a0c">
+<meta name="format-detection" content="telephone=no">
+<meta name="description" content="A colorful oscilloscope instrument, one picture at a time">
+<style>
+  :root { color-scheme: dark; }
+  html, body {
+    margin: 0; padding: 0; width: 100%; height: 100%;
+    background: #0a0a0c; overflow: hidden;
+    -webkit-user-select: none; user-select: none;
+    -webkit-tap-highlight-color: transparent;
+    overscroll-behavior: none; touch-action: none;
+    font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  }
+  #stage { position: fixed; inset: 0; display: block; }
+
+  #bar {
+    position: fixed; top: 0; left: 0; right: 0;
+    display: flex; gap: 6px; padding: 8px;
+    padding-top: calc(8px + env(safe-area-inset-top));
+    justify-content: center; flex-wrap: wrap;
+    transition: opacity .35s ease; z-index: 10;
+  }
+  #bar.hidden { opacity: 0; pointer-events: none; }
+  #bar button {
+    border: 1px solid #80808040; border-radius: 999px;
+    background: #80808020; color: #eee;
+    font: inherit; font-size: 13px; line-height: 1;
+    padding: 10px 14px; min-width: 44px; cursor: pointer;
+  }
+  #bar button:active { background: #8080804c; }
+  #bar button.on { background: #eee; color: #0a0a0c; border-color: #eee; }
+
+  #intro {
+    position: fixed; inset: 0; z-index: 20;
+    display: flex; flex-direction: column; gap: 18px;
+    align-items: center; justify-content: center;
+    background: #0a0a0c; color: #fff; text-align: center; padding: 26px;
+  }
+  #intro h1 { margin: 0; font-size: 58px; font-weight: 300; letter-spacing: .22em;
+              font-family: "Hiragino Mincho ProN", "Yu Mincho", serif;
+              background: linear-gradient(90deg, #ff5ec4, #ffd23f, #5ef2c0, #5eb4ff, #b45eff);
+              -webkit-background-clip: text; background-clip: text; color: transparent; }
+  #intro h1 small { font-size: 13px; letter-spacing: .18em; opacity: .5;
+                    font-family: ui-monospace, monospace; display: block; margin-top: 12px;
+                    background: none; -webkit-text-fill-color: #fff; color: #fff; }
+  #intro p { margin: 0; font-size: 14px; color: #ffffffa8; line-height: 2.0; max-width: 420px; }
+  #intro.gone { display: none; }
+
+  #toast {
+    position: fixed; left: 50%; bottom: calc(30px + env(safe-area-inset-bottom));
+    transform: translateX(-50%);
+    background: #ffffffee; color: #0a0a0c; font-size: 13px;
+    padding: 8px 15px; border-radius: 999px;
+    opacity: 0; transition: opacity .3s ease; z-index: 15; pointer-events: none;
+  }
+  #toast.show { opacity: 1; }
+</style>
+</head>
+<body>
+<canvas id="stage"></canvas>
+
+<div id="bar" class="hidden">
+  <button id="btnPage" title="page 10 へ">p10→</button>
+  <button id="btnBeat" title="8ビートのON/OFF" class="on">beat</button>
+  <button id="btnClr" title="鳴っている音を全部止める">clr</button>
+</div>
+
+<div id="toast"></div>
+
+<script>
+"use strict";
+/*
+  wave:grid page 9 — 彩 (sai)
+  27マス（3列×9段）のパッドだけ page1〜8 と共通で、あとは全部この版の独自設計。
+
+  一度「階(kai)」という独自ビジュアル(階段)で作ったが、Jin から
+  「エフェクトがダサい。元ネタ(touch:waves本家)のカラフル版にしてほしい」
+  という指示を受けて全面改訂した版。音の規則(役割・音階・グループ制御)は
+  そのまま引き継ぎ、見せ方だけを元ネタの骨格に寄せている。
+
+  元ネタの核心(参考.md 参照)は次の2点:
+   1. 画面には常に全画面ひとつの絵しか出ない。マスを押すとその絵が丸ごと
+      別の描き方へ切り替わる。小さな効果を重ねていく作りではない。
+   2. その絵は全部、生の波形の描き方違い。鳴っている音と絵が直結して見える。
+  ここではこの2点をそのまま採用しつつ、線の色を家族(役割)ごとに変え、
+  背景も元ネタの bg_tbl と同じ「黒→黄→白→ベージュ」で巡回させて、
+  白黒だった page3 の対になる「カラフル版」にした。
+
+  行ごとの役割(page3/kaiと同じ):
+   行0=wisp(残響,長押し) / 行1=spark(装飾,単発) / 行2=chime(鐘,単発) /
+   行3〜5=step(中央9マス,Eマイナーペンタ,長押し) /
+   行6・7前半=bass(5マス共有の単音,長押し) / 行7後半=reset(全部リセット) /
+   行8=noise(単発)/exclusive(道連れで消える単発)/world(背景切替,発音なし)
+*/
+
+/* ============================================================
+   0. 定数
+   ============================================================ */
+const COLS = 3, ROWS = 9, PADS = COLS * ROWS;
+// 横長の窓（iPhone Duo の内側の横持ち・机の形の下半分）では 9列×3段に倒す（右へ90度。1段目が右端）。
+// 画面上の位置は pad-frame.js の padGrid に任せる。番号と音の対応は変えない
+window.padGridTurns = true;
+// 押下表示専用の熱量。音の状態とは分け、キー入力でもタップでも同じ光にする。
+const padHeat = new Float32Array(PADS);
+const KEYS = ['1','2','3', '4','5','6', '7','8','9',
+              'q','w','e', 'r','t','y', 'u','i','o',
+              'a','s','d', 'f','g','h', 'z','x','c'];
+
+// 中央9マス(9〜17番)が担う「段」の番号(0〜8, 0が最低音)。
+// 元ネタを実測した配置をそのまま使う: 左下(15番)が0、右上(11番)が8。
+const STEP_OF = { 9:6, 10:7, 11:8,  12:3, 13:4, 14:5,  15:0, 16:1, 17:2 };
+// B2, E3, A3, B3, D4, F#4, A4, B4, D5 — Bマイナーペンタトニックの対角スケール（配置は元ネタのまま、4度下へ移した）
+// （2026-10-01 page4・5・11 と同じ E マイナーペンタだったので、調と音色を80年代シンセウェイブに変えた）
+const STEP_FREQ = [123.47, 164.81, 220.00, 246.94, 293.66, 369.99, 440.00, 493.88, 587.33];
+
+const WISP_FREQ  = [987.77, 1174.66, 1479.98];           // B5 D6 F#6 (0,1,2番)
+const CHIME_FREQ = [493.88, 587.33, 739.99];             // B4 D5 F#5 (6,7,8番)
+const BASS_FREQ  = [61.74, 73.42, 82.41, 92.50, 110.00]; // B1 D2 E2 F#2 A2 (18〜22番)
+
+function roleOf(i) {
+  if (i < 3) return 'wisp';
+  if (i < 6) return 'spark';
+  if (i < 9) return 'chime';
+  if (i < 18) return 'step';
+  if (i < 23) return 'bass';
+  if (i === 23) return 'reset';
+  if (i === 24) return 'noise';
+  if (i === 25) return 'exclusive';
+  return 'world'; // 26
+}
+
+// 元ネタの bg_tbl と同じ4色(黒→黄→白→ベージュ)。white は明るい背景なので
+// 線の描き方を「加算合成の光」から「濃いインク」へ切り替える(isLight)
+const WORLDS = [
+  { name: 'kuro',  bg: '8,8,10',     light: false, wet: 0.34 },
+  { name: 'ki',    bg: '235,214,20', light: true,  wet: 0.20 },
+  { name: 'shiro', bg: '255,255,255', light: true,  wet: 0.14 },
+  { name: 'beige', bg: '221,221,173', light: true,  wet: 0.24 },
+];
+let worldIdx = 0;
+let worldFrom = worldIdx, worldT0 = -10;
+const WORLD_FADE = 1.0;
+
+/* ============================================================
+   1. Web Audio
+   ============================================================ */
+let audio = null;
+let mixIn, toneFilter, drumBus, limiter, analyser;
+let delay, delayFb, delaySend;
+let reverb, reverbSend, reverbWet;
+let wave = new Float32Array(1024);
+let _noise = null;
+
+// 外部IRファイルを使わず、その場で残響インパルス応答を合成する
+function makeImpulse(duration, decay) {
+  const rate = audio.sampleRate;
+  const len = Math.floor(rate * duration);
+  const imp = audio.createBuffer(2, len, rate);
+  for (let ch = 0; ch < 2; ch++) {
+    const d = imp.getChannelData(ch);
+    for (let i = 0; i < len; i++) d[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / len, decay);
+  }
+  return imp;
+}
+
+function initAudio() {
+  // 背面から戻ると前の AudioContext は鳴らない。次の操作で配線だけ作り直す。
+  if (audio && !window.__audioStale) return;
+  if (window.__audioClock) { clearInterval(window.__audioClock); window.__audioClock = null; }
+  if (audio) { try { audio.close(); } catch (e) {} }
+  window.__audioStale = false;
+  if (typeof _noise !== 'undefined') _noise = null;
+  if (typeof _noiseBuf !== 'undefined') _noiseBuf = null;
+  audio = new (window.AudioContext || window.webkitAudioContext)();
+
+  limiter = audio.createDynamicsCompressor();
+  limiter.threshold.value = -9; limiter.knee.value = 12; limiter.ratio.value = 6;
+  limiter.attack.value = 0.006; limiter.release.value = 0.3;
+  limiter.connect(audio.destination);
+
+  // 音量は全ページで揃える（同じ叩き方で実測し、出力 RMS 約 -16dB に合わせた値。変えたら他ページと聴き比べる）
+  mixIn = audio.createGain(); mixIn.gain.value = 0.90;
+  toneFilter = audio.createBiquadFilter();
+  toneFilter.type = 'lowpass'; toneFilter.frequency.value = 6200; toneFilter.Q.value = 0.7;
+  mixIn.connect(toneFilter); toneFilter.connect(limiter);
+
+  // 残響(コンボリューションリバーブ)。Jinの指示で以前より深くかけている
+  reverb = audio.createConvolver();
+  reverb.buffer = makeImpulse(2.8, 2.1);
+  reverbSend = audio.createGain(); reverbSend.gain.value = WORLDS[worldIdx].wet;
+  reverbWet  = audio.createGain(); reverbWet.gain.value = 0.9;
+  toneFilter.connect(reverbSend); reverbSend.connect(reverb); reverb.connect(reverbWet); reverbWet.connect(limiter);
+
+  // 付点8分のフィードバックディレイ。残響と別に、ビートに噛み合う山彦を足す
+  delay = audio.createDelay(1.5);
+  delay.delayTime.value = (60 / 100) * 0.75;
+  delayFb = audio.createGain();   delayFb.gain.value = 0.34;
+  delaySend = audio.createGain(); delaySend.gain.value = 0.18;
+  toneFilter.connect(delaySend); delaySend.connect(delay);
+  delay.connect(delayFb); delayFb.connect(delay);
+  delay.connect(limiter);
+
+  drumBus = audio.createGain(); drumBus.gain.value = 0.70;
+  drumBus.connect(limiter);
+  drumBus.connect(reverbSend); // ドラムにもうっすら部屋の気配を足す
+
+  analyser = audio.createAnalyser();
+  analyser.fftSize = 1024; analyser.smoothingTimeConstant = 0.55;
+  toneFilter.connect(analyser); drumBus.connect(analyser);
+  wave = new Float32Array(analyser.fftSize);
+
+  transportStart = audio.currentTime + 0.12;
+  nextStepTime = transportStart;
+  nextStep = 0;
+  window.__audioClock = setInterval(padBgmTick(scheduler), 25);
+}
+
+function noiseBuf() {
+  if (_noise) return _noise;
+  _noise = audio.createBuffer(1, audio.sampleRate * 2, audio.sampleRate);
+  const d = _noise.getChannelData(0);
+  for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
+  return _noise;
+}
+
+/* --- 単発音（打楽器・装飾）------------------------------------ */
+// 立ち上がりは最短6ms（ノイズは4ms）。速すぎる立ち上がりは「プツッ」と聞こえる（2026-11-19 Jin、page7 で発覚し全ページ点検）
+function osc(when, o) {
+  const a = Math.max(0.006, o.a ?? 0.006), dur = o.dur ?? 0.3;
+  const s = audio.createOscillator();
+  s.type = o.type || 'sine';
+  s.frequency.setValueAtTime(o.freq, when);
+  if (o.glideTo) s.frequency.exponentialRampToValueAtTime(o.glideTo, when + dur);
+  if (o.detune) s.detune.value = o.detune;
+  const g = audio.createGain();
+  g.gain.setValueAtTime(0.0001, when);
+  g.gain.linearRampToValueAtTime((o.gain ?? 0.3) * padMix(), when + a);
+  g.gain.exponentialRampToValueAtTime(0.0001, when + a + dur);
+  s.connect(g); g.connect(o.dest || mixIn);
+  s.start(when); s.stop(when + a + dur + 0.05);
+}
+function nz(when, o) {
+  const a = Math.max(0.004, o.a ?? 0.004), dur = o.dur ?? 0.2;
+  const s = audio.createBufferSource();
+  s.buffer = noiseBuf(); s.loop = true;
+  const f = audio.createBiquadFilter();
+  f.type = o.type || 'highpass';
+  f.frequency.setValueAtTime(o.freq ?? 6000, when);
+  f.Q.value = o.q ?? 1;
+  if (o.sweepTo) f.frequency.exponentialRampToValueAtTime(o.sweepTo, when + dur);
+  s.connect(f);
+  const g = audio.createGain();
+  g.gain.setValueAtTime(0.0001, when);
+  g.gain.linearRampToValueAtTime((o.gain ?? 0.3) * padMix(), when + a);
+  g.gain.exponentialRampToValueAtTime(0.0001, when + a + dur);
+  f.connect(g); g.connect(o.dest || mixIn);
+  s.start(when); s.stop(when + a + dur + 0.05);
+}
+
+/* --- 持続音（段・柱・残響）。ノートオン/オフで管理する ---------- */
+function mkOsc(type, freq, detune) {
+  const o = audio.createOscillator();
+  o.type = type; o.frequency.value = freq;
+  if (detune) o.detune.value = detune;
+  return o;
+}
+function startSustain(freq, kind, t) {
+  const g = audio.createGain();
+  g.gain.setValueAtTime(0.0001, t);
+  const oscs = [];
+  let filt = null, peak, sustainLevel, atk;
+  if (kind === 'step') {
+    // シンセブラス: 鋸波2本を開き気味のローパスに通す
+    oscs.push(mkOsc('sawtooth', freq, -8));
+    oscs.push(mkOsc('sawtooth', freq, 8));
+    oscs.push(mkOsc('sine', freq / 2));
+    filt = audio.createBiquadFilter();
+    filt.type = 'lowpass'; filt.frequency.value = Math.min(12000, freq * 6); filt.Q.value = 1.2;
+    peak = 0.2; atk = 0.012; sustainLevel = peak * 0.45;
+    g.gain.linearRampToValueAtTime(peak, t + atk);
+    g.gain.exponentialRampToValueAtTime(sustainLevel, t + atk + 0.45);
+  } else if (kind === 'wisp') {
+    oscs.push(mkOsc('triangle', freq, -12));
+    oscs.push(mkOsc('triangle', freq, 12));
+    peak = 0.045; atk = 0.35; sustainLevel = peak;
+    g.gain.linearRampToValueAtTime(peak, t + atk);
+  } else { // bass
+    oscs.push(mkOsc('sawtooth', freq));
+    oscs.push(mkOsc('sine', freq / 2));
+    filt = audio.createBiquadFilter();
+    filt.type = 'lowpass'; filt.frequency.value = 820; filt.Q.value = 0.4;
+    peak = 0.28; atk = 0.016; sustainLevel = peak;
+    g.gain.linearRampToValueAtTime(peak, t + atk);
+  }
+  const dest = filt || g;
+  for (const o of oscs) { o.connect(dest); o.start(t); }
+  if (filt) filt.connect(g);
+  g.connect(mixIn);
+  return { oscs, gain: g, sustainLevel, onTime: t, releaseTime: null };
+}
+function stopSustain(v, t, releaseDur) {
+  if (v.releaseTime != null) return;
+  v.gain.gain.cancelScheduledValues(t);
+  v.gain.gain.setValueAtTime(v.sustainLevel, t);
+  v.gain.gain.exponentialRampToValueAtTime(0.0001, t + releaseDur);
+  for (const o of v.oscs) { try { o.stop(t + releaseDur + 0.05); } catch (_) {} }
+  v.releaseTime = t;
+}
+
+/* ============================================================
+   2. 拍 — 基本の8ビートだけ(Jinの指示でシンプルに)
+   ============================================================ */
+// 80年代のドラムマシン: 硬いキック、残響を切った太いスネア（ゲートリバーブ風）、金属的なハット
+function dKick(w) { osc(w, { freq: 180, glideTo: 48, type: 'sine', dur: 0.32, gain: 0.85, dest: drumBus });
+                    nz(w, { dur: 0.01, type: 'highpass', freq: 3000, gain: 0.2, dest: drumBus }); }
+function dSnr(w)  { nz(w, { dur: 0.26, a: 0.004, type: 'bandpass', freq: 1500, q: 0.6, gain: 0.3, dest: drumBus });
+                    osc(w, { freq: 190, glideTo: 160, type: 'triangle', dur: 0.12, gain: 0.16, dest: drumBus }); }
+function dHat(w)  { nz(w, { dur: 0.03, type: 'highpass', freq: 8000, gain: 0.07, dest: drumBus });
+                    osc(w, { freq: 7400, type: 'square', dur: 0.02, gain: 0.01, dest: drumBus }); }
+
+// 16分×16 = 1小節。キックが1・3拍目、スネアが2・4拍目、ハットが8分でまっすぐ
+const EIGHT = {
+  kick: 'x.......x.......',
+  snr:  '....x.......x...',
+  hat:  'x.x.x.x.x.x.x.x.',
+};
+let beatOn = true;
+const BPM = 110, CYCLE = 16;
+
+// 足した伴奏（pad-band.js。2026-11-07 新旧を聞き比べて Jin が新を選んだ）。ドラムだけで、ベースは手で弾く5マスだけだった。
+// 80年代シンセウェイブらしく、8分で刻むベースと Bm7 の下敷きを足す。音階は B マイナーペンタ（B D E F# A）。
+// 手でベースのマスを押している間は、こちらのベースを休ませる（低音は1本）
+const band = PadBand.create({
+  bpm: BPM,
+  chord: { freqs: [123.47, 146.83, 185.00, 220.00], type: 'sawtooth', cut: 900, peak: 0.07 },   // B2 D3 F#3 A3
+  bass: { notes: [61.74, 92.50, 123.47, 55.00, 73.42, 82.41], type: 'sawtooth', cut: 520, q: 7, gain: 0.30, len: 0.8,   // B1 F#2 B2 A1 D2 E2
+    rest: () => !!bassVoice,
+    line: [0,-1,0,-1,  0,-1,0,-1,  0,-1,0,-1,  2,-1,0,-1,
+           3,-1,3,-1,  3,-1,3,-1,  4,-1,4,-1,  5,-1,1,-1] },
+});
+
+let transportStart = 0, nextStepTime = 0, nextStep = 0;
+const stepDur = () => 60 / BPM / 4;
+function scheduler() {
+  if (!audio) return;
+  while (nextStepTime < audio.currentTime + 0.12) { fireStep(nextStep, nextStepTime); nextStepTime += stepDur(); nextStep++; }
+}
+function fireStep(step, when) {
+  if (!beatOn) return;
+  const s = ((step % CYCLE) + CYCLE) % CYCLE;
+  if (EIGHT.kick[s] === 'x') dKick(when);
+  if (EIGHT.snr[s]  === 'x') dSnr(when);
+  if (EIGHT.hat[s]  === 'x') dHat(when);
+  band.step(audio, limiter, step, when);
+}
+
+/* ============================================================
+   3. 演奏状態
+   ============================================================ */
+const held = new Map();          // idx -> voice (wisp / step)
+let bassVoice = null;            // { idx, voice } — 5マス共有の単音
+let exclusiveVoice = null;       // 誰かが何か押すと道連れで消える
+
+// 画面には常に1枚の絵しか出ない。押すたびにこれが書き換わる(元ネタの efxNoSrc 相当)
+let activeFamily = 'step';
+let lastIdx = 12;                // 色を決めるのに使う直近のマス番号
+
+function padDown(idx) {
+  initAudio();
+  if (audio.state === 'suspended' || audio.state === 'interrupted') audio.resume();
+  const t = audio.currentTime;
+  padHeat[idx] = Math.min(1.4, padHeat[idx] + 1);
+
+  // exclusive(25番)は、他のどのマスを押しても道連れで消える
+  if (exclusiveVoice && idx !== 25) { stopSustain(exclusiveVoice, t, 0.05); exclusiveVoice = null; }
+
+  const role = roleOf(idx);
+  if (role !== 'world') { activeFamily = role; lastIdx = idx; }
+
+  switch (role) {
+    case 'wisp': {
+      const cur = held.get(idx);
+      if (cur && cur.releaseTime == null) break;
+      held.set(idx, startSustain(WISP_FREQ[idx], 'wisp', t));
+      break;
+    }
+    case 'spark':
+      osc(t, { freq: 1400 + idx * 220, type: 'triangle', dur: 0.05, a: 0.001, gain: 0.10 });
+      nz(t, { dur: 0.05, type: 'highpass', freq: 5200, gain: 0.14 });
+      break;
+    case 'chime': {
+      const k = idx - 6;
+      // シンセウェイブのアルペジオ音: 矩形波の短い粒
+      osc(t, { freq: CHIME_FREQ[k], type: 'square', dur: 0.22, a: 0.002, gain: 0.07 });
+      osc(t, { freq: CHIME_FREQ[k] * 2, type: 'square', dur: 0.1, a: 0.001, gain: 0.025 });
+      break;
+    }
+    case 'step': {
+      const cur = held.get(idx);
+      if (cur && cur.releaseTime == null) break;
+      held.set(idx, startSustain(STEP_FREQ[STEP_OF[idx]], 'step', t));
+      break;
+    }
+    case 'bass': {
+      if (bassVoice) stopSustain(bassVoice.voice, t, 0.10);
+      bassVoice = { idx, voice: startSustain(BASS_FREQ[idx - 18], 'bass', t) };
+      break;
+    }
+    case 'reset':
+      triggerReset(t);
+      break;
+    case 'noise':
+      nz(t, { dur: 0.16, type: 'bandpass', freq: 1200, q: 0.6, gain: 0.18 });
+      break;
+    case 'exclusive':
+      exclusiveVoice = triggerExclusive(t);
+      break;
+    case 'world':
+      cycleWorld();
+      break;
+  }
+}
+
+function padUp(idx) {
+  if (!audio) return;
+  const role = roleOf(idx);
+  const t = audio.currentTime;
+  if (role === 'wisp' || role === 'step') {
+    const v = held.get(idx);
+    if (v) { stopSustain(v, t, role === 'step' ? 0.5 : 0.6); held.delete(idx); }
+  } else if (role === 'bass') {
+    if (bassVoice && bassVoice.idx === idx) { stopSustain(bassVoice.voice, t, 0.35); bassVoice = null; }
+  }
+}
+
+function triggerExclusive(t) {
+  const src = audio.createBufferSource();
+  src.buffer = noiseBuf(); src.loop = true;
+  const f = audio.createBiquadFilter();
+  f.type = 'bandpass'; f.frequency.setValueAtTime(280, t);
+  f.frequency.exponentialRampToValueAtTime(3000, t + 1.6);
+  f.Q.value = 0.8;
+  const g = audio.createGain();
+  g.gain.setValueAtTime(0.0001, t);
+  g.gain.linearRampToValueAtTime(0.15, t + 1.1);
+  g.gain.setValueAtTime(0.15, t + 1.1);
+  g.gain.exponentialRampToValueAtTime(0.0001, t + 1.8);
+  src.connect(f); f.connect(g); g.connect(mixIn);
+  src.start(t); src.stop(t + 1.85);
+  return { oscs: [src], gain: g, sustainLevel: 0.15, onTime: t, releaseTime: null };
+}
+
+/* 全部リセット(元ネタの forcemono 相当)。今鳴っている音を全部切る */
+function triggerReset(t) {
+  for (const [, v] of held) stopSustain(v, t, 0.04);
+  held.clear();
+  if (bassVoice) { stopSustain(bassVoice.voice, t, 0.04); bassVoice = null; }
+  if (exclusiveVoice) { stopSustain(exclusiveVoice, t, 0.03); exclusiveVoice = null; }
+  nz(t, { dur: 1.1, type: 'lowpass', freq: 4000, sweepTo: 200, gain: 0.30 });
+  osc(t, { freq: 220, glideTo: 40, type: 'sine', dur: 0.5, gain: 0.5 });
+  showToast('reset');
+}
+
+/* ============================================================
+   4. 世界(背景) — 元ネタの bg_tbl と同じ 黒→黄→白→ベージュ
+   ============================================================ */
+function cycleWorld() {
+  worldFrom = worldIdx; worldT0 = now;
+  worldIdx = (worldIdx + 1) % WORLDS.length;
+  if (reverbSend) reverbSend.gain.linearRampToValueAtTime(WORLDS[worldIdx].wet, audio.currentTime + WORLD_FADE);
+  document.querySelector('meta[name=theme-color]').setAttribute('content', `rgb(${WORLDS[worldIdx].bg})`);
+  showToast(WORLDS[worldIdx].name);
+}
+function worldMixT() { return Math.min(1, (now - worldT0) / WORLD_FADE); }
+function isLight() { return WORLDS[worldIdx].light; }
+
+/* ============================================================
+   5. 描画 — 画面には常に1枚の絵。マス(家族)ごとに描き方が変わる
+   ============================================================ */
+const canvas = document.getElementById('stage');
+const ctx = canvas.getContext('2d');
+let W = 0, H = 0, DPR = 1;
+let now = 0, level = 0;
+const lerp = (a, b, t) => a + (b - a) * t;
+
+function resize() {
+  DPR = Math.min(window.devicePixelRatio || 1, 2);
+  W = canvas.width = Math.floor(innerWidth * DPR);
+  H = canvas.height = Math.floor(innerHeight * DPR);
+  canvas.style.width = innerWidth + 'px';
+  canvas.style.height = innerHeight + 'px';
+}
+window.addEventListener('resize', resize);
+resize();
+
+function readAudio() {
+  if (!analyser) return;
+  analyser.getFloatTimeDomainData(wave);
+  let peak = 0;
+  for (let i = 0; i < wave.length; i += 4) { const a = Math.abs(wave[i]); if (a > peak) peak = a; }
+  level += (peak - level) * (peak > level ? 0.5 : 0.05);
+}
+
+function currentBgRGB() {
+  const a = WORLDS[worldFrom].bg.split(',').map(Number);
+  const b = WORLDS[worldIdx].bg.split(',').map(Number);
+  const t = worldMixT();
+  return a.map((v, i) => Math.round(lerp(v, b[i], t)));
+}
+
+// 明るい背景(黄/白/ベージュ)では光を足すのではなく濃いインクで描く。
+// 暗い背景(黒)だけ加算合成で光らせる。元ネタの世界ごとの見え方の違いを再現する
+function ink(hue, alpha) {
+  const h = ((hue % 360) + 360) % 360;
+  return isLight()
+    ? `hsla(${h},72%,30%,${alpha})`
+    : `hsla(${h},92%,64%,${alpha})`;
+}
+function setBlend() { ctx.globalCompositeOperation = isLight() ? 'source-over' : 'lighter'; }
+
+// 家族ごとの残像量。1に近いほど毎フレーム塗り直して消える(元ネタの afterImage=-1 相当)。
+// 小さいほど前の絵が薄く残る(afterImage 有りの家族に相当)
+const TRAIL = { wisp: 0.05, spark: 1.0, chime: 0.30, step: 0.20, bass: 0.05, reset: 1.0, noise: 1.0, exclusive: 0.12 };
+
+function paintBackground() {
+  const [r, g, b] = currentBgRGB();
+  ctx.fillStyle = `rgba(${r},${g},${b},${TRAIL[activeFamily] ?? 1})`;
+  ctx.fillRect(0, 0, W, H);
+}
+
+// page9で抜けていた押下表示。音の絵を隠さない薄いグリッドと、押したセルの枠を描く。
+function drawPadHints() {
+  ctx.save();
+  ctx.globalCompositeOperation = 'source-over';
+  const cw = window.padGrid.cellW(W, H), ch = window.padGrid.cellH(W, H);
+  const across = window.padGrid.across(W, H), down = window.padGrid.down(W, H);
+  ctx.strokeStyle = ink(205, isLight() ? 0.16 : 0.20);
+  ctx.lineWidth = Math.max(1, DPR);
+  ctx.beginPath();
+  const gTop = window.padGrid.top(W, H);   // 盤面の上端（アイランド型ではボタンの段の下）
+  for (let c = 1; c < across; c++) { ctx.moveTo(c * cw, gTop); ctx.lineTo(c * cw, H); }
+  for (let r = 1; r < down; r++) { const y = window.padGrid.lineY(r, W, H); ctx.moveTo(0, y); ctx.lineTo(W, y); }
+  ctx.stroke();
+
+  for (let i = 0; i < PADS; i++) {
+    const v = padHeat[i];
+    if (v <= 0.01) { padHeat[i] = 0; continue; }
+    const x = window.padGrid.cellX(i, W, H), y = window.padGrid.cellY(i, W, H);
+    const role = roleOf(i);
+    const hue = role === 'bass' ? 18 : role === 'step' ? 205 + (STEP_OF[i] ?? 4) * 18 : 320;
+    ctx.fillStyle = ink(hue, Math.min(0.28, 0.07 + v * 0.12));
+    ctx.fillRect(x, y, cw, ch);
+    ctx.strokeStyle = ink(hue, Math.min(0.88, 0.34 + v * 0.35));
+    ctx.lineWidth = Math.max(1.5, DPR * 2.2);
+    const inset = Math.max(4, Math.min(cw, ch) * 0.045);
+    ctx.strokeRect(x + inset, y + inset, cw - inset * 2, ch - inset * 2);
+    padHeat[i] *= 0.90;
+  }
+  ctx.restore();
+}
+
+/* --- 段(step): メインのリサージュ図形。生波形を自己参照でX/Yに使う ---- */
+function drawLissajous() {
+  const s = STEP_OF[lastIdx] ?? 4;
+  const hue = 350 * (s / 8); // 低音=赤寄り、高音=紫寄りの虹
+  setBlend();
+  const cx = W / 2, cy = H / 2, amp = Math.min(W, H) * 0.40;
+  const N = wave.length;
+  const offset = Math.floor(N * (0.12 + 0.05 * (s + 1)));
+  ctx.lineWidth = 2.2 * DPR;
+  ctx.beginPath();
+  for (let i = 0; i < N; i += 2) {
+    const x = cx + wave[i] * amp;
+    const y = cy + wave[(i + offset) % N] * amp;
+    if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+  }
+  ctx.strokeStyle = ink(hue, 0.9);
+  ctx.stroke();
+}
+
+/* --- 残響(wisp): ゆっくり息をする2〜3重の輪 ------------------- */
+function drawHarmonograph() {
+  setBlend();
+  const cx = W / 2, cy = H / 2, base = Math.min(W, H);
+  for (let k = 0; k < 3; k++) {
+    ctx.beginPath();
+    for (let a = 0; a <= Math.PI * 2 + 0.12; a += 0.08) {
+      const r = base * (0.14 + k * 0.09) + Math.sin(a * (3 + k) + now * 0.5) * base * 0.02 * (0.3 + level * 3);
+      ctx.lineTo(cx + Math.cos(a) * r, cy + Math.sin(a) * r);
+    }
+    ctx.strokeStyle = ink(190 + k * 24, 0.32);
+    ctx.lineWidth = 1.3 * DPR;
+    ctx.stroke();
+  }
+}
+
+/* --- 鐘(chime): 波形の振幅で半径が波打つ同心円 ------------------ */
+function drawRings() {
+  setBlend();
+  const cx = W / 2, cy = H / 2, base = Math.min(W, H) * 0.5;
+  const N = 5;
+  for (let k = 0; k < N; k++) {
+    const r0 = base * ((k + 1) / N);
+    ctx.beginPath();
+    for (let a = 0; a <= Math.PI * 2 + 0.1; a += 0.1) {
+      const i = Math.floor(((a / (Math.PI * 2)) % 1) * (wave.length - 1));
+      const r = r0 + wave[i] * base * 0.10;
+      ctx.lineTo(cx + Math.cos(a) * r, cy + Math.sin(a) * r);
+    }
+    ctx.strokeStyle = ink(320, 0.28);
+    ctx.lineWidth = 1.4 * DPR;
+    ctx.stroke();
+  }
+}
+
+/* --- 装飾/ノイズ(spark・noise): 中心から放射する線の束 --------- */
+function drawBurst() {
+  setBlend();
+  const cx = W / 2, cy = H / 2;
+  const hue = activeFamily === 'noise' ? 140 : 46;
+  const n = 22;
+  ctx.lineWidth = 1.6 * DPR;
+  for (let k = 0; k < n; k++) {
+    const a = (k / n) * Math.PI * 2 + lastIdx;
+    const i = Math.floor((k / n) * (wave.length - 1));
+    const d = (0.10 + Math.abs(wave[i]) * 0.9) * Math.min(W, H) * 0.46;
+    ctx.beginPath();
+    ctx.moveTo(cx, cy);
+    ctx.lineTo(cx + Math.cos(a) * d, cy + Math.sin(a) * d);
+    ctx.strokeStyle = ink(hue + k * 3, 0.5);
+    ctx.stroke();
+  }
+}
+
+/* --- 低音の柱(bass): 画面下に置く厚い波形の帯 ------------------- */
+function drawBand() {
+  setBlend();
+  const hue = 14 + ((bassVoice ? bassVoice.idx : 0) - 18) * 18;
+  const baseY = H * 0.62, h = H * 0.34;
+  const N = wave.length;
+  ctx.beginPath();
+  ctx.moveTo(0, baseY);
+  for (let i = 0; i < N; i++) ctx.lineTo((i / (N - 1)) * W, baseY + wave[i] * h);
+  ctx.lineTo(W, baseY);
+  ctx.closePath();
+  ctx.fillStyle = ink(hue, 0.30);
+  ctx.fill();
+  ctx.strokeStyle = ink(hue, 0.7);
+  ctx.lineWidth = 2 * DPR;
+  ctx.stroke();
+}
+
+/* --- リセット: 虹色の放射線が一度大きく開く ---------------------- */
+function drawKaleido() {
+  setBlend();
+  const cx = W / 2, cy = H / 2;
+  const n = 32;
+  for (let k = 0; k < n; k++) {
+    const a = (k / n) * Math.PI * 2;
+    const i = Math.floor((k / n) * (wave.length - 1));
+    const d = Math.min(W, H) * (0.15 + Math.abs(wave[i]) * 0.55);
+    ctx.beginPath();
+    ctx.moveTo(cx, cy);
+    ctx.lineTo(cx + Math.cos(a) * d, cy + Math.sin(a) * d);
+    ctx.strokeStyle = ink((k / n) * 360, 0.55);
+    ctx.lineWidth = 2 * DPR;
+    ctx.stroke();
+  }
+}
+
+/* --- 流れ星(exclusive): 弧を描いて薄れる一本の線 ----------------- */
+function drawComet() {
+  setBlend();
+  const N = wave.length;
+  ctx.beginPath();
+  for (let i = 0; i < N; i += 3) {
+    const t = i / N;
+    const x = W * (0.9 - t * 0.8);
+    const y = H * (0.10 + t * 0.5) + wave[i] * H * 0.06;
+    if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+  }
+  ctx.strokeStyle = ink(270, 0.6);
+  ctx.lineWidth = 2 * DPR;
+  ctx.stroke();
+}
+
+const PICTURES = {
+  wisp: drawHarmonograph, spark: drawBurst, chime: drawRings, step: drawLissajous,
+  bass: drawBand, reset: drawKaleido, noise: drawBurst, exclusive: drawComet,
+};
+
+/* ============================================================
+   6. メインループ
+   ============================================================ */
+function draw(ts) {
+  requestAnimationFrame(draw);
+  now = ts / 1000;
+  readAudio();
+
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  paintBackground();
+  (PICTURES[activeFamily] || drawLissajous)();
+  drawPadHints();
+  ctx.globalCompositeOperation = 'source-over';
+
+  updateBar();
+}
+
+/* ============================================================
+   7. 入力
+   ============================================================ */
+let lastUI = 0;
+const pointers = new Map();
+function markUI() { lastUI = performance.now(); }
+
+const cellW = () => window.padGrid.cellW(W, H), cellH = () => window.padGrid.cellH(W, H);
+function cellFrom(x, y) {
+  return window.padGrid.at(x * DPR, y * DPR, W, H);
+}
+
+canvas.addEventListener('pointerdown', e => {
+  markUI();
+  const c = cellFrom(e.clientX, e.clientY);
+  if (c < 0) return;
+  pointers.set(e.pointerId, c);
+  padDown(c);
+});
+canvas.addEventListener('pointermove', e => {
+  if (e.clientY < 74) markUI();
+  if (!pointers.has(e.pointerId)) return;
+  const c = cellFrom(e.clientX, e.clientY);
+  const prevC = pointers.get(e.pointerId);
+  if (c >= 0 && c !== prevC) {
+    pointers.set(e.pointerId, c);
+    padUp(prevC);
+    padDown(c);
+  }
+});
+function releasePointer(e) {
+  const c = pointers.get(e.pointerId);
+  if (c != null) padUp(c);
+  pointers.delete(e.pointerId);
+}
+['pointerup', 'pointercancel'].forEach(t => window.addEventListener(t, releasePointer));
+
+const keyIdx = new Set();
+window.addEventListener('keydown', e => {
+  markUI();
+  const i = KEYS.indexOf(e.key.toLowerCase());
+  if (i < 0) {
+    if (e.repeat) return;
+    if (e.key === 'b') toggleBeat();
+    else if (e.key === 'c') panic();
+    return;
+  }
+  e.preventDefault();
+  if (e.repeat || keyIdx.has(i)) return;
+  keyIdx.add(i);
+  padDown(i);
+});
+window.addEventListener('keyup', e => {
+  const i = KEYS.indexOf(e.key.toLowerCase());
+  if (i < 0) return;
+  keyIdx.delete(i);
+  padUp(i);
+});
+
+/* ============================================================
+   8. コントロール
+   ============================================================ */
+const bar = document.getElementById('bar');
+function updateBar() { bar.classList.toggle('hidden', performance.now() - lastUI >= 3600); }
+['pointerdown', 'pointermove'].forEach(ev => bar.addEventListener(ev, markUI));
+
+let toastT = null;
+function showToast(m) {
+  const t = document.getElementById('toast');
+  t.textContent = m; t.classList.add('show');
+  clearTimeout(toastT);
+  toastT = setTimeout(() => t.classList.remove('show'), 1300);
+}
+
+function toggleBeat() {
+  beatOn = true;   // ビートは常にオン
+  const b = document.getElementById('btnBeat');
+  b.classList.toggle('on', beatOn);
+  showToast(beatOn ? 'eight' : 'beat off');
+}
+function panic() {
+  if (audio) triggerReset(audio.currentTime);
+}
+
+document.getElementById('btnPage').onclick = () => { location.href = 'page10.html'; };
+document.getElementById('btnBeat').onclick = () => { markUI(); toggleBeat(); };
+document.getElementById('btnClr').onclick  = () => { markUI(); panic(); };
+
+/* --- 起動 ---------------------------------------------------- */
+const intro = document.getElementById('intro');
+intro?.addEventListener('pointerdown', e => {
+  e.preventDefault();
+  intro.classList.add('gone');
+  markUI();
+  initAudio();
+  if (audio.state === 'suspended' || audio.state === 'interrupted') audio.resume();
+}, { once: true });
+
+document.querySelector('meta[name=theme-color]').setAttribute('content', `rgb(${WORLDS[worldIdx].bg})`);
+requestAnimationFrame(draw);
+</script>
+</body>
+</html>

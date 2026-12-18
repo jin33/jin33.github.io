@@ -1,0 +1,165 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<script src="pad-frame.js?v=9"></script>
+<script>window.padNoTint = true;   // 押したマスの着色なし（pad-frame.js）</script>
+<title>Pix Pad / page 27</title>
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="theme-color" content="#fff4dc">
+<meta name="format-detection" content="telephone=no">
+<meta name="description" content="Jelly — squishy jellies that wobble when you poke them">
+</head>
+<body>
+<script src="wave-presets.js?v=7"></script>
+<script src="wave-audio.js?v=6"></script>
+<script src="field-page.js?v=2"></script>
+<script>
+"use strict";
+/*
+  wave:grid page 27 — 弾 (jelly)
+
+  ぷるぷるのゼリーが27個。つついたゼリーが、その場でぐにっとつぶれて、ぷるんと震えて戻る。
+  ・段 = ゼリーの色（上から9色）。列 = 大きさ。右の列ほど大きく、左の列ほど小さい（Jin 指示）。
+  ・つついた瞬間、つぶれて横に広がり、目をつぶって口を開ける。しずくが跳ねる。
+    揺れはとなりへ伝わる（近いゼリーほど早く・大きく、つられて震える）。
+  ・押さえている間は、つぶれたまま。8分音符ごとにしずくが跳ねる。
+  ・ゼリーは伴奏の4分音符で、市松模様に交互に跳ねる（着地でまた少しつぶれる）。
+  ・左下=見た目（このページは顔ありの塗りつぶし1つだけなので変わらない）、中下=伴奏の濃さ、
+    右下=色（キャンディ→ソーダ→グミ→抹茶）。
+  ・音は wave-presets.js の 27（116BPM、C メジャーペンタ、はずむ音）。明るい背景。
+  ・ゼリーはマスの中に置く（field-page.js の cellCx / cellCy）ので、横長の窓では 9列×3段に並ぶ。
+*/
+const FP = FieldPage;
+const PADS = FP.PADS, TAU = Math.PI * 2, G = window.padGrid;
+
+/* ============================================================ 0. 色（jam = 段ごとのゼリーの色、ink = 顔と輪郭） */
+const PALETTES = [
+  { name: 'キャンディ', bg: [255, 244, 220], ink: [70, 44, 56],  jam: ['#ff5d8f', '#ff8a3d', '#ffc93c', '#a6e03a', '#3ed6a0', '#39c0f0', '#5b7cfa', '#a46bf5', '#f56bd0'] },
+  { name: 'ソーダ',     bg: [204, 234, 250], ink: [28, 62, 96],  jam: ['#ffffff', '#b8f0ff', '#7fdcff', '#4fc3f7', '#38a9f0', '#5c8df6', '#7f7cf0', '#9fe8d8', '#d8f6ff'] },
+  { name: 'グミ',       bg: [26, 18, 34],    ink: [20, 10, 30],  jam: ['#ff2e63', '#ff7b00', '#ffe600', '#7cff00', '#00ffa8', '#00d5ff', '#3d7bff', '#b455ff', '#ff4fe0'] },
+  { name: '抹茶',       bg: [228, 234, 208], ink: [62, 50, 40],  jam: ['#f7b7c5', '#f2e3b0', '#b6cf6a', '#7fa650', '#4f7d3a', '#c58a5a', '#8a5a3c', '#e8a0a8', '#f6f0dc'] },
+];
+// 見た目は顔ありの塗りつぶし1つだけ（左下の見た目送りは、このページでは何も変わらない）。
+// 以前は plain（顔なし）・clear（透きとおった輪郭）もあったが、見た目を送る隠しボタンは横長の窓では左上のゼリーになり、
+// つつくたびに顔が消えたり枠線になったりした（2026-11-16 Jin「横向きだと顔が無い」「へんな枠線いれないで」）
+const MODES = ['face'];
+// 列ごとの大きさ。このページだけ、右（列2）が大きく左（列0）が小さい（2026-11-12 Jin 指示。ほかのページは列0が大きい）
+const SIZE = [0.68, 0.84, 1];
+
+/* ============================================================ 1. ゼリー（つぶれのばね と 跳ね） */
+const squash = new Float32Array(PADS), squashV = new Float32Array(PADS);   // つぶれ（+ でつぶれる）
+const lift = new Float32Array(PADS), liftV = new Float32Array(PADS);       // 床からの高さ（マスの高さに対する割合）
+const blinkAt = new Float32Array(PADS);
+const SPRING = 520, DAMP = 6.5;         // 約3.6Hzで、1秒ほどぷるぷる震える
+const GRAVITY = 9;
+const nudges = [];                      // となりへ伝わる揺れ { i, at, push }
+const drops = [];                       // しずく { x, y, vx, vy, r, row, t0 }
+function poke(i, x, y) {
+  squashV[i] += 9;
+  const sc = G.screenCol(i, FP.W, FP.H), sr = G.screenRow(i, FP.W, FP.H);
+  for (let j = 0; j < PADS; j++) {
+    const d = Math.abs(G.screenCol(j, FP.W, FP.H) - sc) + Math.abs(G.screenRow(j, FP.W, FP.H) - sr);
+    if (d === 1 || d === 2) nudges.push({ i: j, at: FP.now + d * 0.075, push: 3.6 / d });
+  }
+  splash(i, x, y, 7);
+}
+// ゼリーの大きさの基準。縦長の窓ではマスの短い辺。横長の窓（9列×3段）ではマスが幅約105×高さ約223ptの縦長になり、
+// 短い辺だと縦持ちより画面に対して小さく、マスの上下が空く（2026-11-16 Jin 指摘、page24 と同じ）。
+// 横長では縦と横の積の平方根を基準にし、幅と高さの両方に同じ値を使う（縦持ちと同じ形のまま大きくする）。
+// 幅と高さで別の基準にしたら、縦長のゼリーになった（2026-11-16 Jin）。
+// 横の並びが詰まりすぎないよう、マス幅の1.25倍までに抑える（いちばん大きい列でマス幅の約95%）
+function jellyUnit() {
+  const cw = FP.cellW(), ch = FP.cellH();
+  const u = G.isWide(FP.W, FP.H) ? Math.min(Math.sqrt(cw * ch), cw * 1.25) : Math.min(cw, ch);
+  return { unit: u, unitW: u };
+}
+function splash(i, x, y, count) {
+  const unit = jellyUnit().unit;
+  for (let k = 0; k < count; k++) {
+    const a = -Math.PI / 2 + (Math.random() - 0.5) * 2.2, v = unit * (2.2 + Math.random() * 2.4);
+    drops.push({ x, y, vx: Math.cos(a) * v, vy: Math.sin(a) * v, r: unit * (0.035 + Math.random() * 0.05), row: FP.rowOf(i), t0: FP.now });
+  }
+  if (drops.length > 90) drops.splice(0, drops.length - 90);
+}
+
+function frame(dt) {
+  const ctx = FP.ctx, p = FP.pal(), now = FP.now, mode = FP.mode();
+  ctx.globalAlpha = 1; ctx.fillStyle = FP.rgb(p.bg); ctx.fillRect(0, 0, FP.W, FP.H);
+  const ch = FP.cellH(), { unit, unitW } = jellyUnit();
+  for (let k = nudges.length - 1; k >= 0; k--) if (now >= nudges[k].at) { squashV[nudges[k].i] += nudges[k].push; nudges.splice(k, 1); }
+
+  for (let i = 0; i < PADS; i++) {
+    // つぶれ: 押さえている間は、つぶれた位置がつり合いになる
+    const rest = FP.isHeld(i) ? 0.3 : 0;
+    for (let s = 0; s < 2; s++) { const h = dt / 2; squashV[i] += (-SPRING * (squash[i] - rest) - DAMP * squashV[i]) * h; squash[i] += squashV[i] * h; }
+    // 跳ね: 着地したら少しつぶれる
+    if (lift[i] > 0 || liftV[i] > 0) {
+      liftV[i] -= GRAVITY * dt; lift[i] += liftV[i] * dt;
+      if (lift[i] <= 0) { lift[i] = 0; squashV[i] += Math.min(5, -liftV[i] * 1.6); liftV[i] = 0; }
+    }
+    const a = Math.max(-0.35, Math.min(0.55, squash[i])), size = SIZE[FP.colOf(i)];
+    const w = unitW * 0.76 * size * (1 + a * 0.75), hgt = unit * 0.7 * size * (1 - a * 0.85);
+    const x = FP.cellCx(i), floor = FP.cellCy(i) + unit * 0.36, bottom = floor - lift[i] * ch, top = bottom - hgt;
+    const jam = p.jam[FP.rowOf(i)];
+    // 床の影（跳ねると小さく薄くなる）
+    ctx.globalAlpha = 0.16 * (1 - Math.min(1, lift[i] * 4)); ctx.fillStyle = FP.rgb(p.ink);
+    ctx.beginPath(); ctx.ellipse(x, floor + 2, w * 0.5, unit * 0.05, 0, 0, TAU); ctx.fill();
+    // 体: 上が丸く、下は少し角ばった形
+    const rt = Math.min(w * 0.48, hgt * 0.7), rb = Math.min(w * 0.2, hgt * 0.3);
+    ctx.beginPath(); ctx.roundRect(x - w / 2, top, w, hgt, [rt, rt, rb, rb]);
+    ctx.globalAlpha = 1; ctx.fillStyle = jam; ctx.fill();
+    // つや
+    ctx.globalAlpha = 0.5; ctx.fillStyle = '#fff';
+    ctx.beginPath(); ctx.ellipse(x - w * 0.22, top + hgt * 0.24, w * 0.13, hgt * 0.1, -0.5, 0, TAU); ctx.fill();
+    ctx.globalAlpha = 0.75; ctx.beginPath(); ctx.arc(x - w * 0.31, top + hgt * 0.42, w * 0.03, 0, TAU); ctx.fill();
+    // 顔: ふだんは点の目と小さな笑い口。つぶれている間は目をつぶって口を開ける
+    {
+      const ey = top + hgt * 0.52, ex = w * 0.17, er = Math.max(1.5, w * 0.045), squished = a > 0.12 || FP.isHeld(i);
+      if (now > blinkAt[i] + 0.12) blinkAt[i] = now + 1.5 + Math.random() * 4;
+      const blinking = now > blinkAt[i];
+      ctx.globalAlpha = 0.9; ctx.fillStyle = FP.rgb(p.ink); ctx.strokeStyle = FP.rgb(p.ink); ctx.lineWidth = Math.max(1.5, er * 0.8); ctx.lineCap = 'round';
+      for (const side of [-1, 1]) {
+        if (squished) { ctx.beginPath(); ctx.moveTo(x + side * ex - er * 1.2 * side, ey - er); ctx.lineTo(x + side * ex + er * 0.6 * side, ey); ctx.lineTo(x + side * ex - er * 1.2 * side, ey + er); ctx.stroke(); }
+        else if (blinking) { ctx.beginPath(); ctx.moveTo(x + side * ex - er, ey); ctx.lineTo(x + side * ex + er, ey); ctx.stroke(); }
+        else { ctx.beginPath(); ctx.arc(x + side * ex, ey, er, 0, TAU); ctx.fill(); }
+      }
+      ctx.beginPath();
+      if (squished) { ctx.ellipse(x, ey + hgt * 0.17, er * 1.3, er * 1.6, 0, 0, TAU); ctx.fill(); }
+      else { ctx.arc(x, ey + hgt * 0.08, er * 1.5, 0.15 * Math.PI, 0.85 * Math.PI); ctx.stroke(); }
+    }
+  }
+  // しずく
+  for (let k = drops.length - 1; k >= 0; k--) {
+    const d = drops[k], age = now - d.t0;
+    if (age > 0.9) { drops.splice(k, 1); continue; }
+    d.vy += unit * 14 * dt; d.x += d.vx * dt; d.y += d.vy * dt;
+    ctx.globalAlpha = Math.min(1, (0.9 - age) * 4); ctx.fillStyle = p.jam[d.row];
+    ctx.beginPath(); ctx.arc(d.x, d.y, d.r, 0, TAU); ctx.fill();
+  }
+  ctx.globalAlpha = 1;
+}
+
+FP.start({
+  hint: 'poke the jelly', modes: MODES, palettes: PALETTES,
+  resize() {}, frame,
+  step(s16, step) {
+    if (s16 % 2) return;
+    for (let i = 0; i < PADS; i++) if (FP.isHeld(i)) splash(i, FP.cellCx(i), FP.cellCy(i), 3);
+    if (s16 % 4) return;
+    // 4分音符: 市松模様に交互に跳ねる（押さえているゼリーは跳ねない）
+    const beat = step >> 2;
+    for (let i = 0; i < PADS; i++) {
+      if (FP.isHeld(i) || lift[i] > 0) continue;
+      if (((G.screenCol(i, FP.W, FP.H) + G.screenRow(i, FP.W, FP.H) + beat) & 1) === 0) liftV[i] = 1.25;
+    }
+  },
+  padDown(idx, x, y) { poke(idx, x, y); },
+  padUp() {},
+  clear() { squash.fill(0); squashV.fill(0); lift.fill(0); liftV.fill(0); nudges.length = 0; drops.length = 0; },
+});
+</script>
+</body>
+</html>

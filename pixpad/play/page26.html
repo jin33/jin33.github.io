@@ -1,0 +1,188 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<script src="pad-frame.js?v=9"></script>
+<script>window.padNoTint = true;   // 押したマスの着色なし（pad-frame.js）</script>
+<title>Pix Pad / page 26</title>
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="theme-color" content="#0a181a">
+<meta name="format-detection" content="telephone=no">
+<meta name="description" content="Bloom — flowers burst open where you touch and turn with the beat">
+</head>
+<body>
+<script src="wave-presets.js?v=7"></script>
+<script src="wave-audio.js?v=6"></script>
+<script src="field-page.js?v=2"></script>
+<script>
+"use strict";
+/*
+  wave:grid page 26 — 咲 (bloom)
+
+  触れた場所に、大きな花がぽんと開く。叩くほど花が重なり、画面が花畑になる。
+  ・段 = 花の種類（上から ひなぎく／桜／コスモス／ゆり／ダリア／蓮／椿／菊／ひまわり）。花びらの数・形・重なりが違う。
+  ・列 = 花の大きさ。外（列0）は1オクターブ下なので大輪、内（列2）は小さい。色は段で決まり、1輪ごとに少し違う。
+  ・押した瞬間、花びらが少し行き過ぎるまで勢いよく開き、花粉が飛び散り、近くの花がつられて揺れる。
+  ・押さえている間は、その花が育って大きくなり続ける。
+  ・咲いている花は全部、伴奏の4分音符でいっしょにふくらみ、かちっと少しずつ回る（となりどうし逆回り）。
+  ・古い花から順に、くるっと回りながらつぼんで消える（34輪まで）。
+  ・だれも押さず花がないときは、2小節に1度、どこかに小さな花が咲く。
+  ・左下=描き方（bloom 輪郭つきの塗り → paper 切り紙のように影を落とす → line 光る線だけで描く）、
+    中下=伴奏の濃さ、右下=色（夜の庭→春→和→熱帯）。
+  ・音は wave-presets.js の 26（88BPM、F メジャーペンタ、ハープとオルゴール）。
+  ・花は押した位置（x, y）に咲くだけなので、横長の窓でもそのまま（マスの位置は field-page.js に任せる）。
+*/
+const FP = FieldPage;
+const TAU = Math.PI * 2;
+
+/* ============================================================ 0. 色
+   hues = 段ごとの花の色相、light = 外側の花びらの明るさ（内側ほど明るくなる）、leaf = 葉、core = 花の中心、ink = 輪郭と影 */
+const PALETTES = [
+  { name: '夜の庭', bg: [10, 24, 26],    leaf: [36, 110, 84],   core: [255, 214, 90],  ink: [6, 14, 16],    sat: 78, light: 54, hues: [330, 350, 20, 45, 285, 200, 310, 10, 40] },
+  { name: '春',     bg: [250, 243, 232], leaf: [140, 190, 120], core: [255, 196, 70],  ink: [120, 70, 80],  sat: 82, light: 68, hues: [340, 350, 330, 20, 300, 200, 345, 45, 10] },
+  { name: '和',     bg: [18, 22, 48],    leaf: [196, 166, 90],  core: [240, 204, 110], ink: [8, 10, 26],    sat: 76, light: 58, hues: [0, 350, 45, 0, 210, 45, 355, 30, 5] },
+  { name: '熱帯',   bg: [8, 30, 20],     leaf: [20, 140, 80],   core: [255, 240, 120], ink: [4, 14, 8],     sat: 96, light: 54, hues: [15, 35, 330, 50, 300, 175, 5, 290, 45] },
+];
+const MODES = ['bloom', 'paper', 'line'];
+
+/* ============================================================ 1. 花の形
+   n = 花びらの数、layers = 重なりの枚数、w = 花びらの幅、tip = 先のとがり（0 丸い〜1 とがる）、notch = 先の切れ込み（桜）、core = 中心の大きさ */
+const KINDS = [
+  { n: 16, layers: 1, w: 0.13, tip: 0.2, notch: false, core: 0.22 },   // ひなぎく
+  { n: 5,  layers: 1, w: 0.46, tip: 0.1, notch: true,  core: 0.14 },   // 桜
+  { n: 8,  layers: 1, w: 0.3,  tip: 0.0, notch: false, core: 0.16 },   // コスモス
+  { n: 6,  layers: 2, w: 0.24, tip: 1.0, notch: false, core: 0.1 },    // ゆり
+  { n: 12, layers: 3, w: 0.2,  tip: 0.9, notch: false, core: 0.12 },   // ダリア
+  { n: 8,  layers: 3, w: 0.32, tip: 0.8, notch: false, core: 0.16 },   // 蓮
+  { n: 5,  layers: 2, w: 0.6,  tip: 0.0, notch: false, core: 0.2 },    // 椿
+  { n: 22, layers: 3, w: 0.1,  tip: 0.3, notch: false, core: 0.1 },    // 菊
+  { n: 14, layers: 2, w: 0.2,  tip: 0.8, notch: false, core: 0.36 },   // ひまわり
+];
+// 花びら n 枚を1つの形にまとめる（1枚ずつ塗ると遅い）。花びらは中心から外へ長さ scale のしずく形
+function petals(n, w, tip, notch, turn, scale) {
+  const path = new Path2D();
+  for (let k = 0; k < n; k++) {
+    const a = turn + k * TAU / n, c = Math.cos(a) * scale, s = Math.sin(a) * scale;
+    const X = (px, py) => px * c - py * s, Y = (px, py) => px * s + py * c;
+    const side = w * (1 - tip * 0.7), end = notch ? 0.1 : 0;
+    path.moveTo(0, 0);
+    path.bezierCurveTo(X(w, -0.25), Y(w, -0.25), X(side, -0.88), Y(side, -0.88), X(end, -1), Y(end, -1));
+    if (notch) { path.lineTo(X(0, -0.86), Y(0, -0.86)); path.lineTo(X(-0.1, -1), Y(-0.1, -1)); }
+    path.bezierCurveTo(X(-side, -0.88), Y(-side, -0.88), X(-w, -0.25), Y(-w, -0.25), 0, 0);
+  }
+  return path;
+}
+
+/* ============================================================ 2. 花畑 */
+const LIMIT = 34, LIFE = 26, CLOSE = 0.6;
+const flowers = [];     // 古い順。新しい花が上に重なる
+const pollen = [];      // 花粉 { x, y, vx, vy, t0 }
+const SIZE = [0.8, 0.62, 0.46];
+let bumpAt = -9, quiet = 0;
+
+function plant(x, y, row, size, idx) {
+  const kind = KINDS[row], p = FP.pal();
+  const f = { x, y, R: Math.min(FP.cellW(), FP.cellH()) * size + FP.U * 0.02, row, idx, kind,
+    hue: p.hues[row] + (Math.random() - 0.5) * 16, t0: FP.now, dieAt: 0, grow: 0,
+    turn: Math.random() * TAU, shown: 0, dir: flowers.length % 2 ? 1 : -1, layers: [], leaves: petals(3, 0.2, 0.9, false, Math.random() * TAU, 1.2) };
+  f.shown = f.turn - f.dir * 0.9;                     // 開きながら少し回って止まる
+  for (let k = 0; k < kind.layers; k++) f.layers.push(petals(kind.n, kind.w, kind.tip, kind.notch, k * Math.PI / kind.n, 1 - k * 0.27));
+  flowers.push(f);
+  // 34輪を超えたら、まだつぼみはじめていない古い花からつぼませる
+  let open = 0;
+  for (const q of flowers) if (!q.dieAt) open++;
+  for (let k = 0; k < flowers.length && open > LIMIT; k++) if (!flowers[k].dieAt) { flowers[k].dieAt = FP.now; open--; }
+  return f;
+}
+
+function drawFlower(f, dt) {
+  const ctx = FP.ctx, p = FP.pal(), now = FP.now, mode = FP.mode();
+  if (!f.dieAt && now - f.t0 > LIFE) f.dieAt = now;
+  // 開く: 0.4秒で、少し行き過ぎてから戻る。つぼむ: 0.6秒で回りながら小さくなる
+  const t = Math.min(1, (now - f.t0) / 0.4), u = t - 1, open = 1 + 2.4 * u * u * u + 1.4 * u * u;
+  const closing = f.dieAt ? Math.max(0, 1 - (now - f.dieAt) / CLOSE) : 1;
+  if (closing <= 0) return false;
+  if (FP.isHeld(f.idx) && f === newest[f.idx]) f.grow = Math.min(0.7, f.grow + dt * 0.3);
+  f.shown += (f.turn - f.shown) * Math.min(1, dt * 9);
+  const pulse = 1 + 0.07 * Math.exp(-(now - bumpAt) * 9);
+  const s = f.R * open * pulse * (1 + f.grow) * closing * closing, angle = f.shown + (1 - closing) * 2.5 * f.dir;
+  if (s < 0.5) return true;
+  if (mode === 'paper') {                             // 切り紙の影（回る前の向きで、右下へずらす）
+    ctx.save(); ctx.translate(f.x + f.R * 0.07, f.y + f.R * 0.09); ctx.rotate(angle); ctx.scale(s, s);
+    ctx.fillStyle = FP.rgba(p.ink, 0.3); ctx.fill(f.layers[0]); ctx.restore();
+  }
+  ctx.save(); ctx.translate(f.x, f.y); ctx.rotate(angle); ctx.scale(s, s);
+  if (mode === 'line') {
+    ctx.globalCompositeOperation = 'lighter'; ctx.lineJoin = 'round';
+    for (let k = 0; k < f.layers.length; k++) {
+      const col = `hsla(${f.hue + k * 6},100%,${62 + k * 8}%,`;
+      ctx.strokeStyle = col + '0.2)'; ctx.lineWidth = 7 / s; ctx.stroke(f.layers[k]);
+      ctx.strokeStyle = col + '0.95)'; ctx.lineWidth = 1.8 / s; ctx.stroke(f.layers[k]);
+    }
+    ctx.strokeStyle = FP.rgba(p.core, 0.9); ctx.beginPath(); ctx.arc(0, 0, f.kind.core, 0, TAU); ctx.stroke();
+    ctx.globalCompositeOperation = 'source-over';
+  } else {
+    ctx.fillStyle = FP.rgb(p.leaf); ctx.fill(f.leaves);
+    for (let k = 0; k < f.layers.length; k++) {
+      ctx.fillStyle = `hsl(${f.hue + k * 6},${p.sat}%,${p.light + k * 10}%)`; ctx.fill(f.layers[k]);
+      if (mode === 'bloom') { ctx.strokeStyle = FP.rgba(p.ink, 0.3); ctx.lineWidth = 1.3 / s; ctx.stroke(f.layers[k]); }
+    }
+    // 中心と、そのまわりの粒
+    ctx.fillStyle = FP.rgb(p.core); ctx.beginPath(); ctx.arc(0, 0, f.kind.core, 0, TAU); ctx.fill();
+    ctx.fillStyle = FP.rgba(p.ink, 0.35); ctx.beginPath();
+    for (let k = 0; k < 9; k++) { const a = k * TAU / 9, r = f.kind.core * 0.62; ctx.moveTo(Math.cos(a) * r + f.kind.core * 0.12, Math.sin(a) * r); ctx.arc(Math.cos(a) * r, Math.sin(a) * r, f.kind.core * 0.12, 0, TAU); }
+    ctx.fill();
+  }
+  ctx.restore();
+  return true;
+}
+
+function frame(dt) {
+  const ctx = FP.ctx, p = FP.pal(), now = FP.now;
+  ctx.globalAlpha = 1; ctx.fillStyle = FP.rgb(p.bg); ctx.fillRect(0, 0, FP.W, FP.H);
+  // 撮影用ビルドの区切り線は地の上・花の下（2026-11-19 Jin）。通常のビルドでは何もしない
+  if (window.padShotDrawLines) window.padShotDrawLines(ctx, FP.W, FP.H);
+  for (let i = 0; i < flowers.length; i++) if (!drawFlower(flowers[i], dt)) { flowers.splice(i, 1); i--; }
+  // 花粉
+  ctx.fillStyle = FP.rgb(p.core);
+  for (let k = pollen.length - 1; k >= 0; k--) {
+    const g = pollen[k], age = now - g.t0;
+    if (age > 0.7) { pollen.splice(k, 1); continue; }
+    const drag = Math.exp(-dt * 4);
+    g.vx *= drag; g.vy *= drag; g.x += g.vx * dt; g.y += g.vy * dt;
+    ctx.globalAlpha = 1 - age / 0.7; ctx.beginPath(); ctx.arc(g.x, g.y, g.r, 0, TAU); ctx.fill();
+  }
+  ctx.globalAlpha = 1;
+}
+
+const newest = new Array(FP.PADS).fill(null);   // パッドごとの、いちばん新しい花（押さえている間に育つ花）
+FP.start({
+  hint: 'touch to bloom', modes: MODES, palettes: PALETTES,
+  resize() {}, frame,
+  step(s16) {
+    if (s16 % 4) return;
+    // 4分音符: 全部の花がふくらみ、少し回る
+    bumpAt = FP.now;
+    for (const f of flowers) f.turn += f.dir * 0.16;
+    // だれも押さず花がないとき、2小節に1度、どこかに小さな花が咲く
+    quiet = flowers.length || FP.heldTotal ? 0 : quiet + 1;
+    if (quiet >= 8) { quiet = 0; plant(FP.W * (0.2 + 0.6 * Math.random()), FP.H * (0.2 + 0.6 * Math.random()), (Math.random() * 9) | 0, 0.4, -1); }
+  },
+  padDown(idx, x, y) {
+    // 近くの花がつられて揺れる
+    for (const f of flowers) if (Math.hypot(f.x - x, f.y - y) < f.R * 2.2) f.turn += (Math.random() - 0.5) * 0.7;
+    const f = plant(x, y, FP.rowOf(idx), SIZE[FP.colOf(idx)], idx);
+    newest[idx] = f;
+    for (let k = 0; k < 14; k++) { const a = Math.random() * TAU, v = f.R * (4 + Math.random() * 5); pollen.push({ x, y, vx: Math.cos(a) * v, vy: Math.sin(a) * v, r: 1.5 + Math.random() * 2.5, t0: FP.now }); }
+    if (pollen.length > 120) pollen.splice(0, pollen.length - 120);
+    quiet = 0;
+  },
+  padUp() {},
+  // 場を消す: 咲いている花をいっせいにつぼませる
+  clear() { for (const f of flowers) if (!f.dieAt) f.dieAt = FP.now; },
+});
+</script>
+</body>
+</html>
