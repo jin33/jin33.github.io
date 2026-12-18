@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <script src="pad-frame.js?v=9"></script>
-<script>window.padNoTint = true;   // 押したマスの着色なし（pad-frame.js）</script>
+<script>window.padNoTint=!0;</script>
 <title>Pix Pad / page 25</title>
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
 <meta name="apple-mobile-web-app-capable" content="yes">
@@ -16,67 +16,21 @@
 <script src="wave-presets.js?v=7"></script>
 <script src="wave-audio.js?v=6"></script>
 <script src="field-page.js?v=2"></script>
-<script>
-"use strict";
-/*
-  wave:grid page 25 — 鬼火 (onibi)
-  題名は Jin が決めた（2026-11-13。作っている間の名前は 炎 blaze）。一覧にはローマ字で onibi と出す（hanabi と同じ扱い）。
-
-  指先から炎が立ちのぼる。炎は1画素ずつ計算して描く（WebGL のフラグメントシェーダー）。
-  ・押した瞬間、その場所に火の玉がはじけ、背の高い炎が噴き上がって、ゆらめきながら細っていく。火の粉が舞い上がる。
-    列0（低い音）ほど大きな炎、列2（高い音）は小さく鋭い炎。段で炎の色が変わる。芯は白く、外へ向かって色づく。
-  ・押さえている間は、指の下でたいまつのように燃え続け、8分音符ごとにあおられて伸びる。
-  ・画面の下にはいつも火床があり、伴奏の4分音符で高く燃え上がって火の粉を飛ばす。炎は4拍かけて左右へなびく。
-  ・炎の形の作り方（1つの炎について、画素ごとに）:
-    1. 押した点を根元にして、上へ行くほど細くなる しずく形 を置く。
-    2. 上へ流れていく雑音（なめらかな乱数の模様）で、横にゆらし、先をちぎる。高いところほど大きくゆらす。
-    3. 濃いところを白く熱い芯、薄いところをその炎の色にする。まわりには淡い光のにじみを足す。
-  ・左下=燃え方（flame ふつう → inferno 高く激しく燃える → ember 低く静かに燃え、火の粉が多い）、
-    中下=伴奏の濃さ、右下=色（炎 赤〜橙→虹 段ごとに違う色→蒼 青い炎→妖 緑と紫）。
-  ・音は wave-presets.js の 25（126BPM、A マイナーペンタ、太鼓とぱちぱちはぜる音）。
-  ・炎は押した位置（x, y）から上がるだけなので、横長の窓でもそのまま（マスの位置は field-page.js に任せる）。
-  ・作り直しの経緯（2026-11-13）: 最初は粗いマス目で熱を上へ運ぶ計算（昔のゲーム機の炎）にしたが、ぼやけた塊にしか見えず
-    Jin が不採用。ラボの FableHTML52（オーロラ・溶岩ランプ）にならい、現象の形を式で書くシェーダーに作り直した。
-*/
-const FP = FieldPage;
-const TAU = Math.PI * 2;
-
-/* ============================================================ 0. 色（hues: 段ごとの炎の色相。上の段から。bed: 火床の2色の色相） */
-const PALETTES = [
-  { name: '炎', bg: [10, 5, 4],  hues: [38, 32, 26, 20, 14, 24, 8, 30, 4], bed: [10, 30] },
-  { name: '虹', bg: [6, 6, 10],  hues: [350, 20, 45, 100, 160, 195, 225, 270, 310], bed: [280, 190] },
-  { name: '蒼', bg: [3, 6, 14],  hues: [200, 208, 216, 224, 232, 196, 212, 240, 188], bed: [225, 195] },
-  { name: '妖', bg: [6, 4, 10],  hues: [130, 285, 150, 300, 115, 270, 165, 315, 140], bed: [285, 140] },
-];
-const MODES = ['flame', 'inferno', 'ember'];
-const TALL = [1, 1.5, 0.6], TURB = [1, 1.35, 0.8], SPARK_RATE = [14, 20, 46];   // 燃え方ごとの 高さ・ゆらぎ・火の粉の数（1秒あたり）
-const REACH = [0.2, 0.15, 0.11];       // 列ごとの炎の太さ（画面の短辺に対する割合）。高さはこの約3倍
-
-function hsl(h, s, l) {                // → [r, g, b]（0〜1）
-  h = ((h % 360) + 360) % 360 / 60;
-  const c = (1 - Math.abs(2 * l - 1)) * s, x = c * (1 - Math.abs(h % 2 - 1)), m = l - c / 2;
-  const [r, g, b] = h < 1 ? [c, x, 0] : h < 2 ? [x, c, 0] : h < 3 ? [0, c, x] : h < 4 ? [0, x, c] : h < 5 ? [x, 0, c] : [c, 0, x];
-  return [r + m, g + m, b + m];
-}
-
-/* ============================================================ 1. 炎を描くシェーダー */
-const MAX_FIRES = 8;
-const VERT = 'attribute vec2 aPos; void main(){ gl_Position = vec4(aPos, 0.0, 1.0); }';
-const FRAG = `
+<script>"use strict";const FP=FieldPage,TAU=Math.PI*2,PALETTES=[{name:"\u708E",bg:[10,5,4],hues:[38,32,26,20,14,24,8,30,4],bed:[10,30]},{name:"\u8679",bg:[6,6,10],hues:[350,20,45,100,160,195,225,270,310],bed:[280,190]},{name:"\u84BC",bg:[3,6,14],hues:[200,208,216,224,232,196,212,240,188],bed:[225,195]},{name:"\u5996",bg:[6,4,10],hues:[130,285,150,300,115,270,165,315,140],bed:[285,140]}],MODES=["flame","inferno","ember"],TALL=[1,1.5,.6],TURB=[1,1.35,.8],SPARK_RATE=[14,20,46],REACH=[.2,.15,.11];function hsl(t,e,n){t=(t%360+360)%360/60;const i=(1-Math.abs(2*n-1))*e,f=i*(1-Math.abs(t%2-1)),r=n-i/2,[c,a,o]=t<1?[i,f,0]:t<2?[f,i,0]:t<3?[0,i,f]:t<4?[0,f,i]:t<5?[f,0,i]:[i,0,f];return[c+r,a+r,o+r]}const MAX_FIRES=8,VERT="attribute vec2 aPos; void main(){ gl_Position = vec4(aPos, 0.0, 1.0); }",FRAG=`
 #ifdef GL_FRAGMENT_PRECISION_HIGH
 precision highp float;
 #else
 precision mediump float;
 #endif
-uniform vec2  uRes;      // 画面の大きさ（CSS px）
-uniform float uScale;    // 描く面の画素 ÷ CSS px
-uniform float uTime;     // 炎の時計（拍であおられると速く進む）
-uniform float uWind;     // 風（左右のなびき）
-uniform float uBed;      // 火床のあおり 0〜1
-uniform float uTall;     // 炎の高さの倍率
-uniform float uTurb;     // ゆらぎの強さ
-uniform vec4  uFire[${MAX_FIRES}];   // x, y（CSS px、下向きが正）, 太さ（px）, 強さ
-uniform vec3  uCol[${MAX_FIRES}];    // 炎の色
+uniform vec2  uRes;      // \u753B\u9762\u306E\u5927\u304D\u3055\uFF08CSS px\uFF09
+uniform float uScale;    // \u63CF\u304F\u9762\u306E\u753B\u7D20 \xF7 CSS px
+uniform float uTime;     // \u708E\u306E\u6642\u8A08\uFF08\u62CD\u3067\u3042\u304A\u3089\u308C\u308B\u3068\u901F\u304F\u9032\u3080\uFF09
+uniform float uWind;     // \u98A8\uFF08\u5DE6\u53F3\u306E\u306A\u3073\u304D\uFF09
+uniform float uBed;      // \u706B\u5E8A\u306E\u3042\u304A\u308A 0\u301C1
+uniform float uTall;     // \u708E\u306E\u9AD8\u3055\u306E\u500D\u7387
+uniform float uTurb;     // \u3086\u3089\u304E\u306E\u5F37\u3055
+uniform vec4  uFire[${MAX_FIRES}];   // x, y\uFF08CSS px\u3001\u4E0B\u5411\u304D\u304C\u6B63\uFF09, \u592A\u3055\uFF08px\uFF09, \u5F37\u3055
+uniform vec3  uCol[${MAX_FIRES}];    // \u708E\u306E\u8272
 uniform vec3  uBg, uBedA, uBedB;
 
 float h21(vec2 p){ vec3 q = fract(vec3(p.xyx) * 0.1031); q += dot(q, q.yzx + 33.33); return fract((q.x + q.y) * q.z); }
@@ -92,27 +46,27 @@ float fbm(vec2 p){
 
 void main(){
   vec2 p = gl_FragCoord.xy / uScale;
-  p.y = uRes.y - p.y;                       // 上が0、下向きが正（CSS と同じ）
+  p.y = uRes.y - p.y;                       // \u4E0A\u304C0\u3001\u4E0B\u5411\u304D\u304C\u6B63\uFF08CSS \u3068\u540C\u3058\uFF09
   vec3 acc = vec3(0.0);
   float heat = 0.0;
 
   for (int i = 0; i < ${MAX_FIRES}; i++){
     vec4 f = uFire[i];
     if (f.w <= 0.001) continue;
-    // 消えていく炎は、暗くするのではなく小さくする（暗くすると、ぼやけた染みに見える）
+    // \u6D88\u3048\u3066\u3044\u304F\u708E\u306F\u3001\u6697\u304F\u3059\u308B\u306E\u3067\u306F\u306A\u304F\u5C0F\u3055\u304F\u3059\u308B\uFF08\u6697\u304F\u3059\u308B\u3068\u3001\u307C\u3084\u3051\u305F\u67D3\u307F\u306B\u898B\u3048\u308B\uFF09
     float alive = smoothstep(0.0, 0.3, f.w);
     vec2 d = (p - f.xy) / (f.z * (0.4 + 0.6 * min(f.w, 1.0)));
-    float up = -d.y;                        // 根元からの高さ（太さを1とした単位）
+    float up = -d.y;                        // \u6839\u5143\u304B\u3089\u306E\u9AD8\u3055\uFF08\u592A\u3055\u30921\u3068\u3057\u305F\u5358\u4F4D\uFF09
     float pw = min(f.w, 1.5);
-    float H = 3.8 * uTall * max(pw, 0.8);   // 炎の高さ
+    float H = 3.8 * uTall * max(pw, 0.8);   // \u708E\u306E\u9AD8\u3055
     float r2 = dot(d, d);
-    acc += uCol[i] * 0.07 * alive / (1.0 + r2 * 1.6);        // まわりの光のにじみ
+    acc += uCol[i] * 0.07 * alive / (1.0 + r2 * 1.6);        // \u307E\u308F\u308A\u306E\u5149\u306E\u306B\u3058\u307F
     if (abs(d.x) > 2.6 || up < -1.5 || up > H + 0.5) continue;
 
-    float k = clamp(up / H, 0.0, 1.0);      // 0 = 根元、1 = 先
+    float k = clamp(up / H, 0.0, 1.0);      // 0 = \u6839\u5143\u30011 = \u5148
     float seed = float(i) * 7.31;
     float x = d.x - uWind * max(up, 0.0) * 0.3;
-    // 上へ流れる雑音で横にゆらす（高いほど大きく）
+    // \u4E0A\u3078\u6D41\u308C\u308B\u96D1\u97F3\u3067\u6A2A\u306B\u3086\u3089\u3059\uFF08\u9AD8\u3044\u307B\u3069\u5927\u304D\u304F\uFF09
     float sway = fbm(vec2(x * 1.5 + seed, up * 1.0 - uTime * 2.3));
     x += (sway - 0.5) * (0.3 + 1.25 * k) * uTurb;
     float lick = fbm(vec2(x * 3.2 - seed, up * 2.1 - uTime * 3.7));
@@ -120,14 +74,14 @@ void main(){
     float width = mix(w0, 0.04, pow(k, 0.75));
     float body = up > 0.0 ? exp(-x * x / (width * width)) : exp(-(x * x + up * up) / (w0 * w0));
     float dens = body * (1.0 - k * k) * (0.35 + 1.3 * lick);
-    dens -= k * (1.0 - lick) * 0.95;        // 先をちぎる
-    dens = smoothstep(0.06, 0.8, dens) * 1.7 * alive;        // 炎のふちをはっきりさせる
+    dens -= k * (1.0 - lick) * 0.95;        // \u5148\u3092\u3061\u304E\u308B
+    dens = smoothstep(0.06, 0.8, dens) * 1.7 * alive;        // \u708E\u306E\u3075\u3061\u3092\u306F\u3063\u304D\u308A\u3055\u305B\u308B
     acc += uCol[i] * dens;
     heat += dens;
   }
 
-  // 火床: 画面の下から立つ低い炎の列
-  float yb = (uRes.y - p.y) / uRes.x;       // 下端からの高さ（画面の幅を1として）
+  // \u706B\u5E8A: \u753B\u9762\u306E\u4E0B\u304B\u3089\u7ACB\u3064\u4F4E\u3044\u708E\u306E\u5217
+  float yb = (uRes.y - p.y) / uRes.x;       // \u4E0B\u7AEF\u304B\u3089\u306E\u9AD8\u3055\uFF08\u753B\u9762\u306E\u5E45\u30921\u3068\u3057\u3066\uFF09
   float xb = p.x / uRes.x;
   float tongue = fbm(vec2(xb * 7.0, yb * 3.0 - uTime * 1.5));
   float lickB = fbm(vec2(xb * 15.0 + 4.0, yb * 10.0 - uTime * 3.4));
@@ -137,147 +91,12 @@ void main(){
   bed = max(bed, 0.0) * 1.25;
   acc += mix(uBedA, uBedB, fbm(vec2(xb * 2.6, uTime * 0.12))) * bed;
   heat += bed * 0.8;
-  acc += uBedA * 0.2 * (0.6 + uBed) * exp(-yb * 9.0);       // 火床の照り返し
+  acc += uBedA * 0.2 * (0.6 + uBed) * exp(-yb * 9.0);       // \u706B\u5E8A\u306E\u7167\u308A\u8FD4\u3057
 
-  vec3 c = 1.0 - exp(-(uBg + acc) * 1.3);                               // 明るすぎるところをなめらかに抑える
-  // 熱い芯は黄色がかった白に（抑えたあとで混ぜる。先に混ぜると白が灰色に落ちる）
+  vec3 c = 1.0 - exp(-(uBg + acc) * 1.3);                               // \u660E\u308B\u3059\u304E\u308B\u3068\u3053\u308D\u3092\u306A\u3081\u3089\u304B\u306B\u6291\u3048\u308B
+  // \u71B1\u3044\u82AF\u306F\u9EC4\u8272\u304C\u304B\u3063\u305F\u767D\u306B\uFF08\u6291\u3048\u305F\u3042\u3068\u3067\u6DF7\u305C\u308B\u3002\u5148\u306B\u6DF7\u305C\u308B\u3068\u767D\u304C\u7070\u8272\u306B\u843D\u3061\u308B\uFF09
   c = mix(c, vec3(1.0, 0.96, 0.82), smoothstep(1.15, 2.1, heat) * 0.95);
   gl_FragColor = vec4(c, 1.0);
-}`;
-
-let glc = null, gl = null, prog = null, U = {};
-const SCALE = 0.75;                    // 炎は輪郭がやわらかいので、CSS px の 0.75 倍の細かさで描いて引き伸ばす
-function initGL() {
-  prog = null;
-  if (!glc) {
-    glc = document.createElement('canvas');
-    // 背面へ回るなどして描画の文脈を失ったら、戻ったときに作り直す
-    glc.addEventListener('webglcontextlost', e => { e.preventDefault(); prog = null; });
-    glc.addEventListener('webglcontextrestored', initGL);
-    gl = glc.getContext('webgl', { antialias: false, alpha: false });
-  }
-  if (!gl) return;
-  const compile = (type, src) => { const s = gl.createShader(type); gl.shaderSource(s, src); gl.compileShader(s); return gl.getShaderParameter(s, gl.COMPILE_STATUS) ? s : null; };
-  const vs = compile(gl.VERTEX_SHADER, VERT), fs = compile(gl.FRAGMENT_SHADER, FRAG);
-  if (!vs || !fs) return;
-  const pr = gl.createProgram(); gl.attachShader(pr, vs); gl.attachShader(pr, fs); gl.linkProgram(pr);
-  if (!gl.getProgramParameter(pr, gl.LINK_STATUS)) return;
-  gl.useProgram(pr);
-  gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer());
-  gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 3, -1, -1, 3]), gl.STATIC_DRAW);   // 画面全体を覆う三角形1枚
-  const a = gl.getAttribLocation(pr, 'aPos'); gl.enableVertexAttribArray(a); gl.vertexAttribPointer(a, 2, gl.FLOAT, false, 0, 0);
-  for (const n of ['uRes', 'uScale', 'uTime', 'uWind', 'uBed', 'uTall', 'uTurb', 'uFire', 'uCol', 'uBg', 'uBedA', 'uBedB']) U[n] = gl.getUniformLocation(pr, n);
-  prog = pr;
-}
-
-/* ============================================================ 2. 炎と火の粉 */
-const fires = [];        // 押した場所の炎 { x, y, row, col, power, idx }。新しいものが後ろ
-const sparks = [];       // 火の粉 { x, y, vx, vy, life, span, row }
-const fireData = new Float32Array(MAX_FIRES * 4), colData = new Float32Array(MAX_FIRES * 3);
-let clock = 0, surge = 0;
-
-function ignite(x, y, idx) {
-  fires.push({ x, y, row: FP.rowOf(idx), col: FP.colOf(idx), power: 1.6, idx });
-  if (fires.length > MAX_FIRES) fires.shift();
-  for (let k = 0; k < 12; k++) spark(x, y, FP.rowOf(idx), 1.6);
-}
-function spark(x, y, row, kick) {
-  const a = -Math.PI / 2 + (Math.random() - 0.5) * 1.7, v = FP.U * (0.25 + Math.random() * 0.75) * kick;
-  const span = 0.6 + Math.random() * 0.9;
-  sparks.push({ x, y, vx: Math.cos(a) * v, vy: Math.sin(a) * v, life: span, span, row });
-  if (sparks.length > 220) sparks.shift();
-}
-const newestFor = idx => { for (let k = fires.length - 1; k >= 0; k--) if (fires[k].idx === idx) return fires[k]; return null; };
-
-function resize() {
-  if (!glc) initGL();
-  if (glc) { glc.width = Math.max(2, Math.round(FP.W * SCALE)); glc.height = Math.max(2, Math.round(FP.H * SCALE)); }
-}
-
-function frame(dt) {
-  const ctx = FP.ctx, p = FP.pal(), m = FP.modeIdx, now = FP.now;
-  // 炎の強さ: 押した瞬間 1.6 → 1 に落ち着き、離すと1.7秒ほどで細って消える。押さえている間は 0.9 より下がらない
-  for (let k = fires.length - 1; k >= 0; k--) {
-    const f = fires[k], held = FP.isHeld(f.idx) && newestFor(f.idx) === f;
-    f.power -= dt * (f.power > 1 ? 2.2 : held ? 0 : 0.6);
-    if (held && f.power < 0.9) f.power = 0.9;
-    if (f.power <= 0) { fires.splice(k, 1); continue; }
-    // 燃えている間、火の粉が上がり続ける
-    if (Math.random() < dt * SPARK_RATE[m] * f.power) spark(f.x + (Math.random() - 0.5) * FP.U * REACH[f.col], f.y - FP.U * REACH[f.col] * Math.random() * 1.5, f.row, 0.7);
-  }
-  surge *= Math.exp(-dt / 0.22);
-  clock += dt * (1 + 1.4 * surge);          // 拍であおられると、炎が速くゆらぐ
-  const wind = Math.sin(FP.beat16() / 16 * TAU) * 0.55;
-
-  if (gl && prog) {
-    fireData.fill(0); colData.fill(0);
-    fires.forEach((f, i) => {
-      fireData.set([f.x, f.y, FP.U * REACH[f.col], f.power], i * 4);
-      const c = hsl(p.hues[f.row], 1, 0.5); colData.set([c[0] * 1.25, c[1] * 1.25, c[2] * 1.25], i * 3);
-    });
-    gl.viewport(0, 0, glc.width, glc.height);
-    gl.uniform2f(U.uRes, FP.W, FP.H); gl.uniform1f(U.uScale, glc.width / FP.W);
-    gl.uniform1f(U.uTime, clock); gl.uniform1f(U.uWind, wind); gl.uniform1f(U.uBed, surge);
-    gl.uniform1f(U.uTall, TALL[m]); gl.uniform1f(U.uTurb, TURB[m]);
-    gl.uniform4fv(U.uFire, fireData); gl.uniform3fv(U.uCol, colData);
-    gl.uniform3f(U.uBg, p.bg[0] / 255, p.bg[1] / 255, p.bg[2] / 255);
-    const a = hsl(p.bed[0], 1, 0.5), b = hsl(p.bed[1], 1, 0.5);
-    gl.uniform3f(U.uBedA, a[0], a[1], a[2]); gl.uniform3f(U.uBedB, b[0], b[1], b[2]);
-    gl.drawArrays(gl.TRIANGLES, 0, 3);
-    ctx.globalCompositeOperation = 'source-over'; ctx.globalAlpha = 1; ctx.imageSmoothingEnabled = true;
-    if (window.__padShot && window.padShotDrawLines) {
-      // 撮影用ビルド: 炎の絵は地の色ごと1枚なので、地→区切り線を先に描き、炎の絵を「明るい方」で重ねる。
-      // 炎の明るいところは線を隠し、地のままのところは線が残る（2026-11-19 Jin「炎を線より手前に」）
-      ctx.fillStyle = FP.rgb(p.bg); ctx.fillRect(0, 0, FP.W, FP.H);
-      window.padShotDrawLines(ctx, FP.W, FP.H);
-      ctx.globalCompositeOperation = 'lighten';
-    }
-    ctx.drawImage(glc, 0, 0, FP.W, FP.H);
-    ctx.globalCompositeOperation = 'source-over';
-  } else {
-    // WebGL が使えない端末: 炎の代わりに光の玉だけ描く（火の粉は同じ）
-    ctx.globalCompositeOperation = 'source-over'; ctx.globalAlpha = 1; ctx.fillStyle = FP.rgb(p.bg); ctx.fillRect(0, 0, FP.W, FP.H);
-    for (const f of fires) {
-      const r = FP.U * REACH[f.col] * 2.2 * Math.min(1.3, f.power), g = ctx.createRadialGradient(f.x, f.y, 0, f.x, f.y, r);
-      g.addColorStop(0, '#fff'); g.addColorStop(0.3, `hsl(${p.hues[f.row]},100%,55%)`); g.addColorStop(1, 'rgba(0,0,0,0)');
-      ctx.fillStyle = g; ctx.fillRect(f.x - r, f.y - r, r * 2, r * 2);
-    }
-  }
-
-  // 火の粉: 舞い上がりながら左右にふらつき、冷めて消える。短い光の筋で描く
-  ctx.globalCompositeOperation = 'lighter'; ctx.lineCap = 'round';
-  const thick = Math.max(1.4, FP.U / 260);
-  for (let k = sparks.length - 1; k >= 0; k--) {
-    const s = sparks[k];
-    s.life -= dt;
-    if (s.life <= 0) { sparks.splice(k, 1); continue; }
-    s.vx += (Math.sin(now * 5 + k * 1.7) * FP.U * 0.5 + wind * FP.U * 0.25 - s.vx * 1.5) * dt;
-    s.vy += (-FP.U * 0.16 - s.vy * 0.9) * dt;
-    const x0 = s.x, y0 = s.y;
-    s.x += s.vx * dt; s.y += s.vy * dt;
-    const a = Math.min(1, s.life / s.span * 1.8);
-    ctx.strokeStyle = `hsla(${p.hues[s.row] + 12},100%,${60 + 25 * a}%,${a})`; ctx.lineWidth = thick * (0.6 + 0.8 * a);
-    ctx.beginPath(); ctx.moveTo(x0 - s.vx * 0.02, y0 - s.vy * 0.02); ctx.lineTo(s.x, s.y); ctx.stroke();
-  }
-  ctx.globalCompositeOperation = 'source-over';
-}
-
-FP.start({
-  hint: 'touch to ignite', modes: MODES, palettes: PALETTES,
-  resize, frame,
-  step(s16) {
-    if (s16 % 2) return;
-    // 8分音符: 押さえている炎をあおる。4分音符: 火床が燃え上がり、火の粉を飛ばす
-    for (const f of fires) if (FP.isHeld(f.idx) && newestFor(f.idx) === f) f.power = 1.35;
-    if (s16 % 4 === 0) {
-      surge = 1;
-      for (let k = 0; k < 5; k++) spark(Math.random() * FP.W, FP.H - 4, (Math.random() * 9) | 0, 0.9);
-    }
-  },
-  padDown(idx, x, y) { ignite(x, y, idx); },
-  padUp() {},
-  clear() { fires.length = 0; sparks.length = 0; },
-});
-</script>
+}`;let glc=null,gl=null,prog=null,U={};const SCALE=.75;function initGL(){if(prog=null,glc||(glc=document.createElement("canvas"),glc.addEventListener("webglcontextlost",r=>{r.preventDefault(),prog=null}),glc.addEventListener("webglcontextrestored",initGL),gl=glc.getContext("webgl",{antialias:!1,alpha:!1})),!gl)return;const t=(r,c)=>{const a=gl.createShader(r);return gl.shaderSource(a,c),gl.compileShader(a),gl.getShaderParameter(a,gl.COMPILE_STATUS)?a:null},e=t(gl.VERTEX_SHADER,VERT),n=t(gl.FRAGMENT_SHADER,FRAG);if(!e||!n)return;const i=gl.createProgram();if(gl.attachShader(i,e),gl.attachShader(i,n),gl.linkProgram(i),!gl.getProgramParameter(i,gl.LINK_STATUS))return;gl.useProgram(i),gl.bindBuffer(gl.ARRAY_BUFFER,gl.createBuffer()),gl.bufferData(gl.ARRAY_BUFFER,new Float32Array([-1,-1,3,-1,-1,3]),gl.STATIC_DRAW);const f=gl.getAttribLocation(i,"aPos");gl.enableVertexAttribArray(f),gl.vertexAttribPointer(f,2,gl.FLOAT,!1,0,0);for(const r of["uRes","uScale","uTime","uWind","uBed","uTall","uTurb","uFire","uCol","uBg","uBedA","uBedB"])U[r]=gl.getUniformLocation(i,r);prog=i}const fires=[],sparks=[],fireData=new Float32Array(MAX_FIRES*4),colData=new Float32Array(MAX_FIRES*3);let clock=0,surge=0;function ignite(t,e,n){fires.push({x:t,y:e,row:FP.rowOf(n),col:FP.colOf(n),power:1.6,idx:n}),fires.length>MAX_FIRES&&fires.shift();for(let i=0;i<12;i++)spark(t,e,FP.rowOf(n),1.6)}function spark(t,e,n,i){const f=-Math.PI/2+(Math.random()-.5)*1.7,r=FP.U*(.25+Math.random()*.75)*i,c=.6+Math.random()*.9;sparks.push({x:t,y:e,vx:Math.cos(f)*r,vy:Math.sin(f)*r,life:c,span:c,row:n}),sparks.length>220&&sparks.shift()}const newestFor=t=>{for(let e=fires.length-1;e>=0;e--)if(fires[e].idx===t)return fires[e];return null};function resize(){glc||initGL(),glc&&(glc.width=Math.max(2,Math.round(FP.W*SCALE)),glc.height=Math.max(2,Math.round(FP.H*SCALE)))}function frame(t){const e=FP.ctx,n=FP.pal(),i=FP.modeIdx,f=FP.now;for(let a=fires.length-1;a>=0;a--){const o=fires[a],l=FP.isHeld(o.idx)&&newestFor(o.idx)===o;if(o.power-=t*(o.power>1?2.2:l?0:.6),l&&o.power<.9&&(o.power=.9),o.power<=0){fires.splice(a,1);continue}Math.random()<t*SPARK_RATE[i]*o.power&&spark(o.x+(Math.random()-.5)*FP.U*REACH[o.col],o.y-FP.U*REACH[o.col]*Math.random()*1.5,o.row,.7)}surge*=Math.exp(-t/.22),clock+=t*(1+1.4*surge);const r=Math.sin(FP.beat16()/16*TAU)*.55;if(gl&&prog){fireData.fill(0),colData.fill(0),fires.forEach((l,s)=>{fireData.set([l.x,l.y,FP.U*REACH[l.col],l.power],s*4);const u=hsl(n.hues[l.row],1,.5);colData.set([u[0]*1.25,u[1]*1.25,u[2]*1.25],s*3)}),gl.viewport(0,0,glc.width,glc.height),gl.uniform2f(U.uRes,FP.W,FP.H),gl.uniform1f(U.uScale,glc.width/FP.W),gl.uniform1f(U.uTime,clock),gl.uniform1f(U.uWind,r),gl.uniform1f(U.uBed,surge),gl.uniform1f(U.uTall,TALL[i]),gl.uniform1f(U.uTurb,TURB[i]),gl.uniform4fv(U.uFire,fireData),gl.uniform3fv(U.uCol,colData),gl.uniform3f(U.uBg,n.bg[0]/255,n.bg[1]/255,n.bg[2]/255);const a=hsl(n.bed[0],1,.5),o=hsl(n.bed[1],1,.5);gl.uniform3f(U.uBedA,a[0],a[1],a[2]),gl.uniform3f(U.uBedB,o[0],o[1],o[2]),gl.drawArrays(gl.TRIANGLES,0,3),e.globalCompositeOperation="source-over",e.globalAlpha=1,e.imageSmoothingEnabled=!0,window.__padShot&&window.padShotDrawLines&&(e.fillStyle=FP.rgb(n.bg),e.fillRect(0,0,FP.W,FP.H),window.padShotDrawLines(e,FP.W,FP.H),e.globalCompositeOperation="lighten"),e.drawImage(glc,0,0,FP.W,FP.H),e.globalCompositeOperation="source-over"}else{e.globalCompositeOperation="source-over",e.globalAlpha=1,e.fillStyle=FP.rgb(n.bg),e.fillRect(0,0,FP.W,FP.H);for(const a of fires){const o=FP.U*REACH[a.col]*2.2*Math.min(1.3,a.power),l=e.createRadialGradient(a.x,a.y,0,a.x,a.y,o);l.addColorStop(0,"#fff"),l.addColorStop(.3,`hsl(${n.hues[a.row]},100%,55%)`),l.addColorStop(1,"rgba(0,0,0,0)"),e.fillStyle=l,e.fillRect(a.x-o,a.y-o,o*2,o*2)}}e.globalCompositeOperation="lighter",e.lineCap="round";const c=Math.max(1.4,FP.U/260);for(let a=sparks.length-1;a>=0;a--){const o=sparks[a];if(o.life-=t,o.life<=0){sparks.splice(a,1);continue}o.vx+=(Math.sin(f*5+a*1.7)*FP.U*.5+r*FP.U*.25-o.vx*1.5)*t,o.vy+=(-FP.U*.16-o.vy*.9)*t;const l=o.x,s=o.y;o.x+=o.vx*t,o.y+=o.vy*t;const u=Math.min(1,o.life/o.span*1.8);e.strokeStyle=`hsla(${n.hues[o.row]+12},100%,${60+25*u}%,${u})`,e.lineWidth=c*(.6+.8*u),e.beginPath(),e.moveTo(l-o.vx*.02,s-o.vy*.02),e.lineTo(o.x,o.y),e.stroke()}e.globalCompositeOperation="source-over"}FP.start({hint:"touch to ignite",modes:MODES,palettes:PALETTES,resize,frame,step(t){if(!(t%2)){for(const e of fires)FP.isHeld(e.idx)&&newestFor(e.idx)===e&&(e.power=1.35);if(t%4===0){surge=1;for(let e=0;e<5;e++)spark(Math.random()*FP.W,FP.H-4,Math.random()*9|0,.9)}}},padDown(t,e,n){ignite(e,n,t)},padUp(){},clear(){fires.length=0,sparks.length=0}});</script>
 </body>
 </html>
